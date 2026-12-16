@@ -402,7 +402,7 @@ const handlePayEMI = async (installment: Installment) => {
                     </td>
 
                     <td className="py-4 text-sm">
-                      LN{String(loan.id).padStart(3, "0")}
+                      {(loan.id)}
                     </td>
 
                     <td className="py-4 text-sm font-semibold">
@@ -530,7 +530,7 @@ const handlePayEMI = async (installment: Installment) => {
                   </td>
 
                   <td className="py-4 text-sm">
-                    LN{String(payment.loan_id).padStart(3, "0")}
+                    {(payment.loan_id)}
                   </td>
 
                   <td className="py-4 text-sm">
@@ -593,7 +593,7 @@ const handlePayEMI = async (installment: Installment) => {
                 </h2>
 
                 <p className="text-sm text-slate-500 mt-1">
-                  LN{String(selectedLoan.id).padStart(3, "0")}
+                  {(selectedLoan.id)}
                 </p>
               </div>
 
@@ -625,7 +625,7 @@ const handlePayEMI = async (installment: Installment) => {
                 </p>
 
                 <p className="font-semibold">
-                  LN{String(selectedLoan.id).padStart(3, "0")}
+                  {(selectedLoan.id)}
                 </p>
               </div>
 

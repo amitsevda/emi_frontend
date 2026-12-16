@@ -112,4 +112,11 @@ export const payEmiInstallment = async(data:any) =>{
   return response.data;
 }
 
+export const getDashboardData = async() =>{
+  const response = await api.get("/dashboard",{
+    headers: getAuthHeaders(),
+  })
+  return response.data;
+}
+
 export default api;

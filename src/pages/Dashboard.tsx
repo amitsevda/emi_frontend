@@ -1,5 +1,5 @@
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 import {
   Users,
@@ -10,53 +10,100 @@ import {
 } from "lucide-react";
 
 import StatsCard from "../components/StatsCard";
+import { getDashboardData } from "../services/api";
 
-import { useAppSelector } from "../app/hooks";
+interface DashboardData {
+  totalCustomers: number;
+  totalLoans: number;
+  pendingPayments: string;
+  totalDisbursed: string;
+  loanSummary: {
+    active: number;
+    closed: number;
+    pending: number;
+    rejected: number;
+  };
+  recentLoanApplications: {
+    loanId: number;
+    customerName: string;
+    customerEmail: string;
+    loanAmount: number;
+    monthlyEmi: number;
+    tenureMonths: number;
+    status: string;
+    appliedAt: string;
+  }[];
+}
 
 const Dashboard: React.FC = () => {
+  const [dashboardData, setDashboardData] =
+    useState<DashboardData | null>(null);
 
-  // Get Redux data
-  const customers = useAppSelector(
-    (state) => state.customers.customers
-  );
+  const [loading, setLoading] = useState<boolean>(true);
 
-  const loans = useAppSelector(
-    (state) => state.loans.loans
-  );
+  const [error, setError] = useState<string>("");
 
-  const payments = useAppSelector(
-    (state) => state.payments.payments
-  );
+  // Fetch Dashboard Data
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      setError("");
 
-  // Calculate dashboard statistics
-  const totalCustomers = customers.length;
+      const response = await getDashboardData();
 
-  const totalLoans = loans.length;
+      if (response.success) {
+        setDashboardData(response.data);
+      }
+    } catch (error: any) {
+      console.error("Dashboard API Error:", error);
 
-  const totalDisbursed = loans
-    .filter((loan) => loan.status === "disbursed" || loan.status === "closed")
-    .reduce((total, loan) => total + loan.principalAmount, 0);
+      setError(
+        error.response?.data?.message ||
+        "Failed to fetch dashboard data"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const pendingPayments = payments.filter(
-    (payment) => false
-  ).length;
+  useEffect(() => {
+    fetchDashboardData();
+  }, []);
 
-  // Latest loans
-  const recentLoans = [...loans].slice(-4).reverse();
+  // Loading State
+  if (loading) {
+    return (
+      <div className="flex justify-center items-center min-h-lvh">
+        <p className="text-slate-500 text-lg">
+          Loading dashboard...
+        </p>
+      </div>
+    );
+  }
 
-  // Loan status statistics
-  const approvedLoans = loans.filter(
-    (loan) => loan.status === "approved"
-  ).length;
+  // Error State
+  if (error) {
+    return (
+      <div className="bg-red-50 text-red-600 p-5 rounded-xl h-auto flex justify-center items-center min-h-lvh">
+        {error}
+      </div>
+    );
+  }
 
-  const pendingLoans = loans.filter(
-    (loan) => loan.status === "pending"
-  ).length;
+  if (!dashboardData) {
+    return null;
+  }
 
-  const rejectedLoans = loans.filter(
-    (loan) => loan.status === "rejected"
-  ).length;
+  const {
+    totalCustomers,
+    totalLoans,
+    pendingPayments,
+    totalDisbursed,
+    loanSummary,
+    recentLoanApplications,
+  } = dashboardData;
 
+  // Calculate percentage
   const percentage = (count: number) =>
     totalLoans > 0
       ? Math.round((count / totalLoans) * 100)
@@ -97,7 +144,7 @@ const Dashboard: React.FC = () => {
 
         <StatsCard
           title="Total Disbursed"
-          value={`₹${totalDisbursed.toLocaleString("en-IN")}`}
+          value={`₹${Number(totalDisbursed).toLocaleString("en-IN")}`}
           change="Disbursed principal"
           icon={IndianRupee}
           color="bg-green-100 text-green-600"
@@ -105,7 +152,7 @@ const Dashboard: React.FC = () => {
 
         <StatsCard
           title="Pending Payments"
-          value={pendingPayments.toString()}
+          value={Number(pendingPayments).toString()}
           change="Awaiting payment"
           icon={CreditCard}
           color="bg-orange-100 text-orange-600"
@@ -117,81 +164,127 @@ const Dashboard: React.FC = () => {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
 
         {/* Recent Loans */}
-        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
+        
+{/* Recent Loans */}
+<div className="xl:col-span-2 bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
 
-          <div className="flex justify-between items-center mb-6">
-            <div>
-              <h2 className="font-bold text-lg text-slate-800">
-                Recent Loan Applications
-              </h2>
+  <div className="flex justify-between items-center mb-6">
+    <div>
+      <h2 className="font-bold text-lg text-slate-800">
+        Recent Loan Applications
+      </h2>
 
-              <p className="text-sm text-slate-500">
-                Latest loan activity
-              </p>
-            </div>
+      <p className="text-sm text-slate-500">
+        Latest loan activity
+      </p>
+    </div>
 
-            <span className="text-blue-600 text-sm font-semibold">
-              Recent
-            </span>
-          </div>
+    <span className="text-blue-600 text-sm font-semibold">
+      Recent
+    </span>
+  </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left min-w-[550px]">
+  <div className="overflow-x-auto">
+    <table className="w-full text-left min-w-[850px]">
 
-              <thead>
-                <tr className="text-xs text-slate-500 border-b">
-                  <th className="pb-4">Loan ID</th>
-                  <th className="pb-4">Customer</th>
-                  <th className="pb-4">Amount</th>
-                  <th className="pb-4">Status</th>
-                </tr>
-              </thead>
+      <thead>
+        <tr className="text-xs text-slate-500 border-b">
+          <th className="pb-4">Loan ID</th>
+          <th className="pb-4">Customer</th>
+          <th className="pb-4">Loan Amount</th>
+          <th className="pb-4">Monthly EMI</th>
+          <th className="pb-4">Tenure</th>
+          <th className="pb-4">Status</th>
+          <th className="pb-4">Applied Date</th>
+        </tr>
+      </thead>
 
-              <tbody>
-                {recentLoans.map((loan) => {
+      <tbody>
+        {recentLoanApplications.map((loan) => (
 
-                  const customer: any = customers.find(
-                    (c) => c.id === loan.customerId
-                  );
+          <tr key={loan.loanId} className="border-b last:border-0">
 
-                  return (
-                    <tr key={loan.id} className="border-b last:border-0">
+            {/* Loan ID */}
+            <td className="py-4 text-sm font-medium">
+              {(loan.loanId)}
+            </td>
 
-                      <td className="py-4 text-sm font-medium">
-                        LN{String(loan.id).padStart(3, "0")}
-                      </td>
+            {/* Customer */}
+            <td className="py-4">
+              <div className="text-sm font-semibold text-slate-800">
+                {loan.customerName}
+              </div>
 
-                      <td className="py-4 text-sm">
-                        {customer?.name ?? "Unknown Customer"}
-                      </td>
+              <div className="text-xs text-slate-500 mt-1">
+                {loan.customerEmail}
+              </div>
+            </td>
 
-                      <td className="py-4 text-sm font-semibold">
-                        ₹{loan.principalAmount.toLocaleString("en-IN")}
-                      </td>
+            {/* Loan Amount */}
+            <td className="py-4 text-sm font-semibold">
+              ₹{Number(loan.loanAmount).toLocaleString("en-IN")}
+            </td>
 
-                      <td className="py-4">
-                        <span className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-                          {loan.status}
-                        </span>
-                      </td>
+            {/* Monthly EMI */}
+            <td className="py-4 text-sm">
+              ₹{Number(loan.monthlyEmi).toLocaleString("en-IN")}
+            </td>
 
-                    </tr>
-                  );
-                })}
+            {/* Tenure */}
+            <td className="py-4 text-sm">
+              {loan.tenureMonths} Months
+            </td>
 
-                {recentLoans.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="text-center py-8 text-slate-500">
-                      No loan applications available.
-                    </td>
-                  </tr>
-                )}
+            {/* Status */}
+            <td className="py-4">
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-semibold capitalize
+                  ${
+                    loan.status === "disbursed"
+                      ? "bg-green-100 text-green-700"
+                      : loan.status === "rejected"
+                      ? "bg-red-100 text-red-700"
+                      : loan.status === "pending"
+                      ? "bg-yellow-100 text-yellow-700"
+                      : loan.status === "approved"
+                      ? "bg-blue-100 text-blue-700"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+              >
+                {loan.status}
+              </span>
+            </td>
 
-              </tbody>
-            </table>
-          </div>
+            {/* Applied Date */}
+            <td className="py-4 text-sm text-slate-600 whitespace-nowrap">
+              {new Date(loan.appliedAt).toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })}
+            </td>
 
-        </div>
+          </tr>
+
+        ))}
+
+        {recentLoanApplications.length === 0 && (
+          <tr>
+            <td
+              colSpan={7}
+              className="text-center py-8 text-slate-500"
+            >
+              No loan applications available.
+            </td>
+          </tr>
+        )}
+
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
 
         {/* Loan Summary */}
         <div className="bg-[#102A43] rounded-2xl p-6 text-white">
@@ -208,41 +301,49 @@ const Dashboard: React.FC = () => {
 
             {[
               {
-                label: "Approved",
-                count: approvedLoans,
+                label: "Active",
+                count: loanSummary.active,
                 color: "bg-green-400",
               },
               {
+                label: "Closed",
+                count: loanSummary.closed,
+                color: "bg-blue-400",
+              },
+              {
                 label: "Pending",
-                count: pendingLoans,
+                count: loanSummary.pending,
                 color: "bg-yellow-400",
               },
               {
                 label: "Rejected",
-                count: rejectedLoans,
+                count: loanSummary.rejected,
                 color: "bg-red-400",
               },
-            ].map((item) => (
+            ].map((item) => {
 
-              <div key={item.label}>
+              const itemPercentage = percentage(item.count);
 
-                <div className="flex justify-between text-sm mb-2">
-                  <span>{item.label}</span>
-                  <span>{percentage(item.count)}%</span>
+              return (
+                <div key={item.label}>
+
+                  <div className="flex justify-between text-sm mb-2">
+                    <span>{item.label}</span>
+                    <span>{itemPercentage}%</span>
+                  </div>
+
+                  <div className="h-2 bg-slate-600 rounded-full">
+                    <div
+                      className={`h-2 ${item.color} rounded-full`}
+                      style={{
+                        width: `${itemPercentage}%`,
+                      }}
+                    />
+                  </div>
+
                 </div>
-
-                <div className="h-2 bg-slate-600 rounded-full">
-                  <div
-                    className={`h-2 ${item.color} rounded-full`}
-                    style={{
-                      width: `${percentage(item.count)}%`,
-                    }}
-                  />
-                </div>
-
-              </div>
-
-            ))}
+              );
+            })}
 
           </div>
 

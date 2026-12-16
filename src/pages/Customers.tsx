@@ -19,6 +19,7 @@ const Customers: React.FC = () => {
 
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [phoneError, setPhoneError] = useState("");
 
   const [formData, setFormData] = useState({
     full_name: "",
@@ -51,6 +52,7 @@ const Customers: React.FC = () => {
       monthly_income: "",
       employment_type: "Salaried",
     });
+    setPhoneError("");
   };
 
   // Add customer.
@@ -67,6 +69,13 @@ const Customers: React.FC = () => {
       alert("Please fill all fields");
       return;
     }
+
+    if (!/^\d{10}$/.test(formData.phone.trim())) {
+      setPhoneError("Phone number must contain exactly 10 digits");
+      return;
+    }
+
+    setPhoneError("");
 
     const payload = {
       full_name: formData.full_name.trim(),
@@ -102,7 +111,10 @@ const Customers: React.FC = () => {
         </div>
 
         <button
-          onClick={() => setShowForm(true)}
+          onClick={() => {
+            setPhoneError("");
+            setShowForm(true);
+          }}
           className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 rounded-xl cursor-pointer transition"
         >
           <Plus size={18} />
@@ -115,7 +127,10 @@ const Customers: React.FC = () => {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 h-full backdrop-blur-sm p-4"
           onClick={() => {
-            if (!adding) setShowForm(false);
+            if (!adding) {
+              setPhoneError("");
+              setShowForm(false);
+            }
           }}
         >
           <div
@@ -137,7 +152,10 @@ const Customers: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (!adding) setShowForm(false);
+                  if (!adding) {
+                    setPhoneError("");
+                    setShowForm(false);
+                  }
                 }}
                 disabled={adding}
                 className="text-slate-400 hover:text-red-500 transition disabled:opacity-50"
@@ -194,22 +212,34 @@ const Customers: React.FC = () => {
                 {/* Phone */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Phone Number
+                    Phone Number <span className="text-red-500">*</span>
                   </label>
 
                   <input
                     type="tel"
                     placeholder="Phone Number"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    inputMode="numeric"
+                    pattern="[0-9]{10}"
+                    maxLength={10}
+                    title="Enter exactly 10 digits"
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 ${
+                      phoneError
+                        ? "border-red-500 focus:ring-red-500"
+                        : "border-slate-200 focus:ring-blue-500"
+                    }`}
                     value={formData.phone}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setPhoneError("");
                       setFormData({
                         ...formData,
-                        phone: e.target.value,
-                      })
-                    }
+                        phone: e.target.value.replace(/\D/g, "").slice(0, 10),
+                      });
+                    }}
                   />
+                  {phoneError && (
+                    <p className="mt-1 text-sm text-red-500">{phoneError}</p>
+                  )}
                 </div>
 
                 {/* Monthly Income */}
@@ -283,7 +313,10 @@ const Customers: React.FC = () => {
               <div className="flex justify-end gap-3 pt-5 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowForm(false)}
+                  onClick={() => {
+                    setPhoneError("");
+                    setShowForm(false);
+                  }}
                   disabled={adding}
                   className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-5 py-3 rounded-xl transition disabled:opacity-50"
                 >

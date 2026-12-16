@@ -36,7 +36,6 @@ const StatsCard: React.FC<StatsCardProps> = ({
       <div className="flex items-center gap-2 mt-5 text-sm">
         <TrendingUp size={16} className="text-green-600" />
         <span className="text-green-600 font-semibold">{change}</span>
-        <span className="text-slate-400">vs last month</span>
       </div>
 
     </div>

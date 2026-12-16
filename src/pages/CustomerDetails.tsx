@@ -62,6 +62,13 @@ const CustomerDetails: React.FC = () => {
   const handleLoanChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
 
+    const isValidValue =
+      name === "tenure_months"
+        ? /^\d*$/.test(value)
+        : /^\d*(\.\d{0,2})?$/.test(value);
+
+    if (!isValidValue) return;
+
     setLoanFormData((prev) => ({
       ...prev,
       [name]: value,
@@ -548,7 +555,10 @@ const CustomerDetails: React.FC = () => {
             <form onSubmit={handleCreateLoan} className="p-6 space-y-5">
               {/* Principal Amount */}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
+                <label
+                  htmlFor="principal_amount"
+                  className="block text-sm font-medium text-slate-700 mb-2"
+                >
                   Principal Amount (₹)
                 </label>
 
@@ -559,22 +569,28 @@ const CustomerDetails: React.FC = () => {
                   />
 
                   <input
-                    type="number"
+                    id="principal_amount"
+                    type="text"
+                    inputMode="decimal"
                     name="principal_amount"
                     placeholder="Enter principal amount"
-                    min="0.01"
-                    step="0.01"
                     required
                     value={loanFormData.principal_amount}
                     onChange={handleLoanChange}
                     className="w-full border border-slate-200 rounded-xl p-3 pl-10 outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter a positive amount with up to 2 decimal places.
+                </p>
               </div>
 
               {/* Flat Interest Rate */}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
+                <label
+                  htmlFor="flat_interest_rate"
+                  className="block text-sm font-medium text-slate-700 mb-2"
+                >
                   Flat Interest Rate (%)
                 </label>
 
@@ -585,22 +601,28 @@ const CustomerDetails: React.FC = () => {
                   />
 
                   <input
-                    type="number"
+                    id="flat_interest_rate"
+                    type="text"
+                    inputMode="decimal"
                     name="flat_interest_rate"
                     placeholder="Enter flat interest rate"
-                    min="0"
-                    step="0.01"
                     required
                     value={loanFormData.flat_interest_rate}
                     onChange={handleLoanChange}
                     className="w-full border border-slate-200 rounded-xl p-3 pl-10 outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter a non-negative rate with up to 2 decimal places.
+                </p>
               </div>
 
               {/* Tenure Months */}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
+                <label
+                  htmlFor="tenure_months"
+                  className="block text-sm font-medium text-slate-700 mb-2"
+                >
                   Tenure (Months)
                 </label>
 
@@ -611,17 +633,20 @@ const CustomerDetails: React.FC = () => {
                   />
 
                   <input
-                    type="number"
+                    id="tenure_months"
+                    type="text"
+                    inputMode="numeric"
                     name="tenure_months"
                     placeholder="Enter tenure in months"
-                    min="1"
-                    step="1"
                     required
                     value={loanFormData.tenure_months}
                     onChange={handleLoanChange}
                     className="w-full border border-slate-200 rounded-xl p-3 pl-10 outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter a whole number of months greater than 0.
+                </p>
               </div>
 
               {/* Modal Footer */}
