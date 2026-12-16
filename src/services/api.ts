@@ -8,15 +8,19 @@ const api = axios.create({
   },
 });
 
+// Helper function to get the Authorization header with the token from localStorage
 const getAuthHeaders = () => ({
   Authorization: `Bearer ${localStorage.getItem("adminToken")}`,
 });
+
+// Admin Login API
 
 export const adminLoginApi = async (data: any) => {
   const response = await api.post("/auth/login", data);
   return response.data;
 };
 
+//Customers API
 export const addCustomer = async (data: any) => {
   const response = await api.post("/customers", data, {
     headers: getAuthHeaders(),
@@ -49,7 +53,7 @@ export const updateCustomerData = async (data: any) => {
   return response.data;
 };
 
-//Loans
+//Loans API
 
 export const createLoan = async (data:any) =>{
   const response = await api.post('/loans',data,{
@@ -96,7 +100,7 @@ export const closeLoan = async(id:number) =>{
   return response.data;
 }
 
-
+//Repayments API
 export const getAllRePayments = async() =>{
   const response =  await api.get("/repayments/all-schedules",{
     headers: getAuthHeaders(),
@@ -112,6 +116,7 @@ export const payEmiInstallment = async(data:any) =>{
   return response.data;
 }
 
+//dashboard data API
 export const getDashboardData = async() =>{
   const response = await api.get("/dashboard",{
     headers: getAuthHeaders(),
