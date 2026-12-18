@@ -1,271 +1,473 @@
-
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  Search,
-  IndianRupee,
-  Clock,
-  CheckCircle,
-  X,
-  Wallet,
-  Eye,
-} from "lucide-react";
-
-import { getAllRePayments, payEmiInstallment } from "../services/api";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { closeLoan, getAllLoans, getAllRePayments, payEmiInstallment } from "../services/api";
 import { toast } from "react-toastify";
 import axios from "axios";
+import LoanManagement from "./payments/LoanManagement";
+import {
+  LoanDetailsModal,
+  PaymentConfirmationModal,
+} from "./payments/LoanModals";
+import PaymentHistory from "./payments/PaymentHistory";
+import PaymentSummary from "./payments/PaymentSummary";
+import type {
+  Installment,
+  Loan,
+  PaymentHistoryTab,
+  RepaymentScheduleLoan,
+  RepaymentSchedulesResponse,
+} from "./payments/types";
+import { usePaymentHistory } from "./payments/usePaymentHistory";
 
-interface Installment {
-  id: number;
-  loan_id: number;
-  customer_name: string;
-  installment_number: number;
-  due_date: string;
-  amount: string;
-  status: "paid" | "pending" | "overdue";
-  paid_at: string | null;
-  created_at: string;
-}
+const mapRepaymentLoan = (record: RepaymentScheduleLoan): Loan => {
+  if (!Array.isArray(record.installments)) {
+    throw new Error(`Missing installment data for loan ${record.loan_id}.`);
+  }
 
-interface Loan {
-  id: number;
-  customer: string;
-  emi: number;
-  totalAmount: number;
-  totalInstallments: number;
-  paidInstallments: number;
-  pendingInstallments: number;
-  outstanding: number;
-  dueDate: string | null;
-  installments: Installment[];
-}
+  const installments = record.installments
+    .map((item) => ({
+      id: item.installment_id,
+      loan_id: record.loan_id,
+      customer_id: record.customer_id,
+      customer_name: record.customer_name,
+      email: record.email,
+      phone: record.phone,
+      installment_number: item.installment_number,
+      due_date: item.due_date,
+      amount: String(item.amount),
+      status: item.status,
+      paid_at: item.paid_at,
+      created_at: item.created_at,
+    }))
+    .sort(
+      (first, second) =>
+        first.installment_number - second.installment_number
+    );
+  const paidInstallments = installments.filter(
+    (item) => item.status.toLowerCase() === "paid"
+  );
+  const pendingInstallments = installments.filter(
+    (item) => item.status.toLowerCase() !== "paid"
+  );
 
-const formatMoney = (amount: number) =>
-  `₹${amount.toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-
-const formatDate = (date: string | null) => {
-  if (!date) return "-";
-
-  return new Date(date).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  return {
+    id: record.loan_id,
+    customer: record.customer_name,
+    emi: Number(record.monthly_emi),
+    totalAmount: Number(record.total_repayment),
+    totalInstallments: record.total_installments,
+    paidInstallments: paidInstallments.length,
+    pendingInstallments: pendingInstallments.length,
+    outstanding: pendingInstallments.reduce(
+      (total, item) => total + Number(item.amount),
+      0
+    ),
+    dueDate: pendingInstallments[0]?.due_date ?? null,
+    installments,
+  };
 };
+
+const loadRepaymentSchedules = async (): Promise<Installment[]> => {
+  const pageSize = 50;
+  const firstPage: RepaymentSchedulesResponse = await getAllRePayments(
+    1,
+    pageSize,
+    "ACTIVE"
+  );
+  if (!Array.isArray(firstPage.loans)) {
+    throw new Error("The repayment schedules response has no loans list.");
+  }
+
+  const allLoans = [...firstPage.loans];
+  for (let page = 2; page <= firstPage.pagination.totalPages; page += 1) {
+    const response: RepaymentSchedulesResponse = await getAllRePayments(
+      page,
+      firstPage.pagination.limit,
+      "ACTIVE"
+    );
+    if (!Array.isArray(response.loans)) {
+      throw new Error("The repayment schedules response has no loans list.");
+    }
+    allLoans.push(...response.loans);
+  }
+
+  return allLoans.flatMap((loan) => mapRepaymentLoan(loan).installments);
+};
+
+const getErrorMessage = (requestError: unknown, fallback: string) =>
+  axios.isAxiosError(requestError)
+    ? requestError.response?.data?.message || fallback
+    : fallback;
 
 const Payments: React.FC = () => {
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [search, setSearch] = useState("");
+  const [loanSearch, setLoanSearch] = useState("");
+  const [debouncedLoanSearch, setDebouncedLoanSearch] = useState("");
+  const [managementLoans, setManagementLoans] = useState<Loan[]>([]);
+  const [managementPage, setManagementPage] = useState(1);
+  const [managementLimit, setManagementLimit] = useState(10);
+  const [managementTotal, setManagementTotal] = useState(0);
+  const [managementTotalPages, setManagementTotalPages] = useState(1);
+  const [managementLoading, setManagementLoading] = useState(true);
+  const [managementError, setManagementError] = useState("");
+  const [managementRefresh, setManagementRefresh] = useState(0);
   const [selectedLoan, setSelectedLoan] = useState<Loan | null>(null);
+  const [closingLoanId, setClosingLoanId] = useState<number | null>(null);
+  const [paymentToConfirm, setPaymentToConfirm] =
+    useState<Installment | null>(null);
+  const [payingInstallmentId, setPayingInstallmentId] =
+    useState<number | null>(null);
+  const [loanStatuses, setLoanStatuses] = useState<Record<number, string>>({});
+  const [loanStatusesLoaded, setLoanStatusesLoaded] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<
-    "All" | "Paid" | "Pending"
-  >("All");
+  const [activeTab, setActiveTab] = useState<PaymentHistoryTab>("All");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyLimit, setHistoryLimit] = useState(10);
+  const [historySearch, setHistorySearch] = useState("");
+  const [debouncedHistorySearch, setDebouncedHistorySearch] = useState("");
+  const [historySearchPending, setHistorySearchPending] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const previousHistorySearch = useRef(historySearch);
+  const debouncedHistorySearchRef = useRef(debouncedHistorySearch);
+  const {
+    payments: paymentHistory,
+    loading: historyLoading,
+    error: historyError,
+    total: historyTotal,
+    totalPages: historyTotalPages,
+  } = usePaymentHistory({
+    page: historyPage,
+    limit: historyLimit,
+    status: activeTab,
+    search: debouncedHistorySearch,
+    refreshKey: historyRefresh,
+    onPageChange: setHistoryPage,
+  });
 
-  // Fetch repayment schedules
-  const fetchRepayments = async () => {
-    try {
-      setLoading(true);
-      setError("");
-
-      const response = await getAllRePayments();
-
-      setInstallments(response.installments || []);
-    } catch (error: any) {
-      console.error("Error fetching repayment schedules:", error);
-
-      setError(
-        error.response?.data?.message ||
-        "Failed to fetch repayment schedules."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const isModalOpen = selectedLoan !== null || paymentToConfirm !== null;
 
   useEffect(() => {
-    fetchRepayments();
+    const timeout = window.setTimeout(() => {
+      setDebouncedLoanSearch(loanSearch.trim());
+    }, 350);
+
+    return () => window.clearTimeout(timeout);
+  }, [loanSearch]);
+
+  useEffect(() => {
+    if (previousHistorySearch.current === historySearch) return;
+    previousHistorySearch.current = historySearch;
+
+    const timeout = window.setTimeout(() => {
+      const nextSearch = historySearch.trim();
+      if (nextSearch === debouncedHistorySearchRef.current) {
+        setHistorySearchPending(false);
+        return;
+      }
+
+      debouncedHistorySearchRef.current = nextSearch;
+      setDebouncedHistorySearch(nextSearch);
+      setHistoryPage(1);
+      setHistorySearchPending(false);
+    }, 350);
+
+    return () => window.clearTimeout(timeout);
+  }, [historySearch]);
+
+  useEffect(() => {
+    let isCurrentRequest = true;
+
+    const fetchManagementSchedules = async () => {
+      try {
+        setManagementLoading(true);
+        setManagementError("");
+
+        const response: RepaymentSchedulesResponse = await getAllRePayments(
+          managementPage,
+          managementLimit,
+          "ACTIVE",
+          debouncedLoanSearch
+        );
+        const safeTotalPages = Math.max(1, response.pagination.totalPages);
+
+        if (!isCurrentRequest) return;
+
+        setManagementTotal(response.pagination.totalRecords);
+        setManagementTotalPages(safeTotalPages);
+        if (managementPage > safeTotalPages) {
+          setManagementPage(safeTotalPages);
+          return;
+        }
+
+        if (!Array.isArray(response.loans)) {
+          throw new Error("The repayment schedules response has no loans list.");
+        }
+        setManagementLoans(response.loans.map(mapRepaymentLoan));
+      } catch (requestError: unknown) {
+        console.error("Error fetching paginated repayment schedules:", requestError);
+        if (isCurrentRequest) {
+          setManagementError(
+            getErrorMessage(
+              requestError,
+              "Failed to fetch EMI management records."
+            )
+          );
+        }
+      } finally {
+        if (isCurrentRequest) setManagementLoading(false);
+      }
+    };
+
+    void fetchManagementSchedules();
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [
+    debouncedLoanSearch,
+    managementLimit,
+    managementPage,
+    managementRefresh,
+  ]);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+
+    const bodyOverflow = document.body.style.overflow;
+    const documentOverflow = document.documentElement.style.overflow;
+
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = documentOverflow;
+    };
+  }, [isModalOpen]);
+
+  const fetchRepayments = useCallback(async (showLoading = true) => {
+    try {
+      if (showLoading) {
+        setLoading(true);
+        setError("");
+      }
+
+      const updatedInstallments = await loadRepaymentSchedules();
+      setInstallments(updatedInstallments);
+      return updatedInstallments;
+    } catch (requestError: unknown) {
+      console.error("Error fetching repayment schedules:", requestError);
+
+      if (showLoading) {
+        setError(getErrorMessage(requestError, "Failed to fetch repayment schedules."));
+      }
+      return null;
+    } finally {
+      if (showLoading) setLoading(false);
+    }
   }, []);
 
-  // Group installments by loan ID
-  const loans = useMemo<Loan[]>(() => {
-    const groupedLoans = new Map<number, Installment[]>();
+  useEffect(() => {
+    let isCurrentRequest = true;
 
-    installments.forEach((installment) => {
-      const existing = groupedLoans.get(installment.loan_id) || [];
+    loadRepaymentSchedules()
+      .then((updatedInstallments) => {
+        if (isCurrentRequest) setInstallments(updatedInstallments);
+      })
+      .catch((requestError: unknown) => {
+        console.error("Error fetching repayment schedules:", requestError);
+        if (isCurrentRequest) {
+          setError(
+            getErrorMessage(
+              requestError,
+              "Failed to fetch repayment schedules."
+            )
+          );
+        }
+      })
+      .finally(() => {
+        if (isCurrentRequest) setLoading(false);
+      });
 
-      groupedLoans.set(installment.loan_id, [
-        ...existing,
-        installment,
-      ]);
-    });
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, []);
 
-    return Array.from(groupedLoans.entries()).map(
-      ([loanId, loanInstallments]) => {
-        const sortedInstallments = [...loanInstallments].sort(
-          (a, b) =>
-            a.installment_number - b.installment_number
+  useEffect(() => {
+    const fetchLoanStatuses = async () => {
+      try {
+        const response = await getAllLoans();
+        const statuses = (response.loans || []).reduce(
+          (
+            result: Record<number, string>,
+            loan: { id: number; status: string }
+          ) => {
+            result[loan.id] = loan.status;
+            return result;
+          },
+          {}
         );
-
-        const paid = sortedInstallments.filter(
-          (item) => item.status.toLowerCase() === "paid"
-        );
-
-        const pending = sortedInstallments.filter(
-          (item) => item.status.toLowerCase() !== "paid"
-        );
-
-        const totalAmount = sortedInstallments.reduce(
-          (sum, item) => sum + Number(item.amount),
-          0
-        );
-
-        const outstanding = pending.reduce(
-          (sum, item) => sum + Number(item.amount),
-          0
-        );
-
-        const firstPending = pending[0];
-
-        return {
-          id: loanId,
-          customer: sortedInstallments[0].customer_name,
-          emi: Number(sortedInstallments[0].amount),
-          totalAmount,
-          totalInstallments: sortedInstallments.length,
-          paidInstallments: paid.length,
-          pendingInstallments: pending.length,
-          outstanding,
-          dueDate: firstPending?.due_date || null,
-          installments: sortedInstallments,
-        };
+        setLoanStatuses(statuses);
+      } catch (requestError) {
+        console.error("Error fetching loan statuses:", requestError);
+        toast.error("Failed to fetch loan statuses.");
+      } finally {
+        setLoanStatusesLoaded(true);
       }
-    );
-  }, [installments]);
+    };
 
-  // Summary calculations
+    fetchLoanStatuses();
+  }, []);
+
+  const loans = managementLoans;
+
   const totalCollected = installments
     .filter((item) => item.status.toLowerCase() === "paid")
     .reduce((sum, item) => sum + Number(item.amount), 0);
-
   const paidCount = installments.filter(
     (item) => item.status.toLowerCase() === "paid"
   ).length;
-
   const pendingCount = installments.filter(
     (item) => item.status.toLowerCase() !== "paid"
   ).length;
-
   const outstandingBalance = installments
     .filter((item) => item.status.toLowerCase() !== "paid")
     .reduce((sum, item) => sum + Number(item.amount), 0);
 
-  // Search loans
-  const filteredLoans = loans.filter((loan) => {
-    const searchValue = search.toLowerCase();
+  const getPaymentCustomerName = (payment: Installment) =>
+    payment.customer_name ||
+    installments.find((item) => item.loan_id === payment.loan_id)
+      ?.customer_name ||
+    `Loan ${payment.loan_id}`;
+  const handlePayEMI = async (installment: Installment) => {
+    try {
+      setPayingInstallmentId(installment.id);
+      const paymentData = {
+        id: installment.id,
+        paymentDate: new Date().toISOString().split("T")[0],
+      };
 
-    return (
-      loan.customer.toLowerCase().includes(searchValue) ||
-      String(loan.id).includes(searchValue)
-    );
-  });
+      await payEmiInstallment(paymentData);
+      const updatedInstallments = await fetchRepayments(false);
+      setManagementRefresh((current) => current + 1);
+      setHistoryRefresh((current) => current + 1);
+      if (!updatedInstallments) {
+        toast.error("EMI was paid, but the schedule could not be refreshed.");
+        return true;
+      }
 
-  // Search and filter payment history
-  const filteredPayments = installments.filter((payment) => {
-    const searchValue = search.toLowerCase();
+      const updatedLoanInstallments = updatedInstallments
+        .filter((item) => item.loan_id === installment.loan_id)
+        .sort(
+          (first, second) =>
+            first.installment_number - second.installment_number
+        );
 
-    const matchesSearch =
-      payment.customer_name.toLowerCase().includes(searchValue) ||
-      String(payment.loan_id).includes(searchValue) ||
-      String(payment.id).includes(searchValue);
+      setSelectedLoan((currentLoan) => {
+        if (!currentLoan || currentLoan.id !== installment.loan_id) {
+          return currentLoan;
+        }
 
-    const status = payment.status.toLowerCase();
+        const pendingInstallments = updatedLoanInstallments.filter(
+          (item) => item.status.toLowerCase() !== "paid"
+        );
 
-    const matchesTab =
-      activeTab === "All" ||
-      (activeTab === "Paid" && status === "paid") ||
-      (activeTab === "Pending" && status !== "paid");
+        return {
+          ...currentLoan,
+          installments: updatedLoanInstallments,
+          paidInstallments:
+            updatedLoanInstallments.length - pendingInstallments.length,
+          pendingInstallments: pendingInstallments.length,
+          outstanding: pendingInstallments.reduce(
+            (total, item) => total + Number(item.amount),
+            0
+          ),
+          dueDate: pendingInstallments[0]?.due_date || null,
+        };
+      });
 
-    return matchesSearch && matchesTab;
-  });
+      toast.success("Paid Successfully 🎉");
+      return true;
+    } catch (requestError: unknown) {
+      if (axios.isAxiosError(requestError)) {
+        toast.error(
+          requestError.response?.data?.message ||
+            "Failed to pay EMI. Please try again."
+        );
+      } else {
+        toast.error("Something went wrong. Please try again.");
+      }
 
-  // Status styles
-  const getStatusStyle = (status: string) => {
-    switch (status.toLowerCase()) {
-      case "paid":
-        return "bg-green-100 text-green-700";
-
-      case "overdue":
-        return "bg-red-100 text-red-700";
-
-      default:
-        return "bg-orange-100 text-orange-700";
+      console.error("Error paying EMI:", requestError);
+      return false;
+    } finally {
+      setPayingInstallmentId(null);
     }
   };
 
-  // First pending installment of selected loan
-  const firstPendingInstallment = selectedLoan?.installments.find(
-    (item) => item.status.toLowerCase() === "pending"
-  );
+  const handleConfirmPayment = async () => {
+    if (!paymentToConfirm) return;
 
-  // Pay EMI button (API will be connected later)
-const handlePayEMI = async (installment: Installment) => {
-  try {
-    const paymentData = {
-      id: installment.id,
-      paymentDate: new Date().toISOString().split("T")[0],
-    };
+    const paymentSucceeded = await handlePayEMI(paymentToConfirm);
+    if (paymentSucceeded) setPaymentToConfirm(null);
+  };
 
-    const response = await payEmiInstallment(paymentData);
+  const handleCloseLoan = async (loanId: number) => {
+    try {
+      setClosingLoanId(loanId);
+      await closeLoan(loanId);
+      setLoanStatuses((currentStatuses) => ({
+        ...currentStatuses,
+        [loanId]: "closed",
+      }));
+      const updatedInstallments = await fetchRepayments(false);
+      setManagementRefresh((current) => current + 1);
+      if (!updatedInstallments) {
+        toast.error("Loan closed, but repayment schedules could not be refreshed.");
+        return;
+      }
+      toast.success("Loan closed successfully");
+    } catch (requestError: unknown) {
+      if (axios.isAxiosError(requestError)) {
+        toast.error(
+          requestError.response?.data?.message ||
+            "Failed to close loan. Please try again."
+        );
+      } else {
+        toast.error("Something went wrong. Please try again.");
+      }
 
-    console.log("EMI Payment Successful:", response);
-
-    toast.success("Paid Successfully 🎉");
-
-    await fetchRepayments();
-  } catch (error: unknown) {
-    if (axios.isAxiosError(error)) {
-      toast.error(
-        error.response?.data?.message || "Failed to pay EMI. Please try again."
-      );
-    } else {
-      toast.error("Something went wrong. Please try again.");
+      console.error("Error closing loan:", requestError);
+    } finally {
+      setClosingLoanId(null);
     }
+  };
 
-    console.error("Error paying EMI:", error);
-  }
-};
-  // Loading state
   if (loading) {
     return (
-      <div className="flex justify-center items-center min-h-[400px]">
+      <div className="flex min-h-[400px] items-center justify-center">
         <div className="text-center">
-          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-
-          <p className="text-slate-500 mt-4">
-            Loading repayment schedules...
-          </p>
+          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+          <p className="mt-4 text-slate-500">Loading repayment schedules...</p>
         </div>
       </div>
     );
   }
 
-  // Error state
   if (error) {
     return (
-      <div className="bg-white border rounded-2xl p-8 text-center">
-        <p className="text-red-600 font-semibold mb-4">
-          {error}
-        </p>
-
+      <div className="rounded-2xl border bg-white p-8 text-center">
+        <p className="mb-4 font-semibold text-red-600">{error}</p>
         <button
-          onClick={fetchRepayments}
-          className="px-5 py-2 bg-blue-600 text-white rounded-lg"
+          onClick={() => void fetchRepayments()}
+          className="rounded-lg bg-blue-600 px-5 py-2 text-white"
         >
           Retry
         </button>
@@ -275,503 +477,90 @@ const handlePayEMI = async (installment: Installment) => {
 
   return (
     <div className="space-y-6">
-
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-800">
-          EMI Payments
-        </h1>
-
-        <p className="text-slate-500 mt-1">
+      <header>
+        <h1 className="text-2xl font-bold text-slate-800">EMI Payments</h1>
+        <p className="mt-1 text-slate-500">
           Manage repayment schedules and track loan collections.
         </p>
-      </div>
+      </header>
 
-      {/* Summary Cards */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <PaymentSummary
+        totalCollected={totalCollected}
+        paidCount={paidCount}
+        pendingCount={pendingCount}
+        outstandingBalance={outstandingBalance}
+      />
 
-        <div className="bg-white p-5 rounded-2xl border shadow-sm">
-          <IndianRupee className="text-green-600 mb-3" />
+      <LoanManagement
+        loans={loans}
+        search={loanSearch}
+        onSearchChange={(search) => {
+          setLoanSearch(search);
+          setManagementPage(1);
+        }}
+        total={managementTotal}
+        page={managementPage}
+        limit={managementLimit}
+        totalPages={managementTotalPages}
+        loading={managementLoading}
+        error={managementError}
+        onPageChange={setManagementPage}
+        onLimitChange={(limit) => {
+          setManagementLimit(limit);
+          setManagementPage(1);
+        }}
+        onRetry={() => setManagementRefresh((current) => current + 1)}
+        onSelectLoan={setSelectedLoan}
+      />
 
-          <p className="text-sm text-slate-500">
-            Total Collected
-          </p>
+      <PaymentHistory
+        payments={paymentHistory}
+        total={historyTotal}
+        totalPages={historyTotalPages}
+        page={historyPage}
+        limit={historyLimit}
+        status={activeTab}
+        search={historySearch}
+        loading={historyLoading || historySearchPending}
+        searchLoading={historyLoading || historySearchPending}
+        error={historyError}
+        getCustomerName={getPaymentCustomerName}
+        onSearchChange={(search) => {
+          setHistorySearch(search);
+          setHistorySearchPending(true);
+        }}
+        onPageChange={setHistoryPage}
+        onLimitChange={(limit) => {
+          setHistoryLimit(Math.min(limit, 20));
+          setHistoryPage(1);
+        }}
+        onStatusChange={(status) => {
+          setActiveTab(status);
+          setHistoryPage(1);
+        }}
+        onRetry={() => setHistoryRefresh((current) => current + 1)}
+      />
 
-          <h2 className="text-2xl font-bold mt-2">
-            {formatMoney(totalCollected)}
-          </h2>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border shadow-sm">
-          <CheckCircle className="text-blue-600 mb-3" />
-
-          <p className="text-sm text-slate-500">
-            Paid Installments
-          </p>
-
-          <h2 className="text-2xl font-bold mt-2">
-            {paidCount}
-          </h2>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border shadow-sm">
-          <Clock className="text-orange-600 mb-3" />
-
-          <p className="text-sm text-slate-500">
-            Pending Installments
-          </p>
-
-          <h2 className="text-2xl font-bold mt-2">
-            {pendingCount}
-          </h2>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border shadow-sm">
-          <Wallet className="text-purple-600 mb-3" />
-
-          <p className="text-sm text-slate-500">
-            Outstanding Balance
-          </p>
-
-          <h2 className="text-2xl font-bold mt-2">
-            {formatMoney(outstandingBalance)}
-          </h2>
-        </div>
-
-      </div>
-
-      {/* Loan EMI Management */}
-      <div className="bg-white rounded-2xl border shadow-sm p-5">
-
-        <div className="flex flex-col sm:flex-row justify-between gap-3 mb-5">
-
-          <div>
-            <h2 className="font-bold text-lg">
-              Loan EMI Management
-            </h2>
-
-            <p className="text-sm text-slate-500">
-              View loan-wise installment and repayment details.
-            </p>
-          </div>
-
-          <div className="relative max-w-sm">
-            <Search
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-              size={18}
-            />
-
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search customer or loan..."
-              className="w-full border rounded-xl pl-10 pr-4 py-3 outline-none focus:ring-2 focus:ring-blue-100"
-            />
-          </div>
-
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[950px] text-left">
-
-            <thead>
-              <tr className="border-b text-sm text-slate-500">
-                <th className="pb-4">Customer</th>
-                <th className="pb-4">Loan ID</th>
-                <th className="pb-4">EMI Amount</th>
-                <th className="pb-4">Paid</th>
-                <th className="pb-4">Pending</th>
-                <th className="pb-4">Outstanding</th>
-                <th className="pb-4">Next Due Date</th>
-                <th className="pb-4">Status</th>
-                <th className="pb-4">Action</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {filteredLoans.map((loan) => {
-                const completed = loan.pendingInstallments === 0;
-
-                return (
-                  <tr
-                    key={loan.id}
-                    className="border-b last:border-0"
-                  >
-                    <td className="py-4 font-semibold text-sm">
-                      {loan.customer}
-                    </td>
-
-                    <td className="py-4 text-sm">
-                      {(loan.id)}
-                    </td>
-
-                    <td className="py-4 text-sm font-semibold">
-                      {formatMoney(loan.emi)}
-                    </td>
-
-                    <td className="py-4 text-sm text-green-600">
-                      {loan.paidInstallments}
-                    </td>
-
-                    <td className="py-4 text-sm text-orange-600">
-                      {loan.pendingInstallments}
-                    </td>
-
-                    <td className="py-4 text-sm font-semibold">
-                      {formatMoney(loan.outstanding)}
-                    </td>
-
-                    <td className="py-4 text-sm">
-                      {formatDate(loan.dueDate)}
-                    </td>
-
-                    <td className="py-4">
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                          completed
-                            ? "bg-green-100 text-green-700"
-                            : "bg-orange-100 text-orange-700"
-                        }`}
-                      >
-                        {completed ? "Fully Paid" : "Active"}
-                      </span>
-                    </td>
-
-                    <td className="py-4">
-                      <button
-                        onClick={() => setSelectedLoan(loan)}
-                        className="p-2 border rounded-lg text-slate-600 hover:bg-slate-100"
-                        title="View loan schedule"
-                      >
-                        <Eye size={16} />
-                      </button>
-                    </td>
-
-                  </tr>
-                );
-              })}
-
-              {filteredLoans.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={9}
-                    className="py-8 text-center text-slate-400"
-                  >
-                    No loan records found.
-                  </td>
-                </tr>
-              )}
-
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Payment History */}
-      <div className="bg-white rounded-2xl border shadow-sm p-5">
-
-        <div className="mb-5">
-          <h2 className="font-bold text-lg">
-            Payment History
-          </h2>
-
-          <p className="text-sm text-slate-500 mt-1">
-            All repayment installment records.
-          </p>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex gap-2 mb-5">
-
-          {(["All", "Paid", "Pending"] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold ${
-                activeTab === tab
-                  ? "bg-blue-600 text-white"
-                  : "bg-slate-100 text-slate-600"
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
-
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[750px] text-left">
-
-            <thead>
-              <tr className="border-b text-sm text-slate-500">
-                <th className="pb-4">Payment ID</th>
-                <th className="pb-4">Customer</th>
-                <th className="pb-4">Loan ID</th>
-                <th className="pb-4">Installment</th>
-                <th className="pb-4">Amount</th>
-                <th className="pb-4">Due Date</th>
-                <th className="pb-4">Paid Date</th>
-                <th className="pb-4">Status</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {filteredPayments.map((payment) => (
-                <tr
-                  key={payment.id}
-                  className="border-b last:border-0"
-                >
-                  <td className="py-4 text-sm">
-                    PAY{String(payment.id).padStart(3, "0")}
-                  </td>
-
-                  <td className="py-4 text-sm font-semibold">
-                    {payment.customer_name}
-                  </td>
-
-                  <td className="py-4 text-sm">
-                    {(payment.loan_id)}
-                  </td>
-
-                  <td className="py-4 text-sm">
-                    #{payment.installment_number}
-                  </td>
-
-                  <td className="py-4 text-sm font-semibold">
-                    {formatMoney(Number(payment.amount))}
-                  </td>
-
-                  <td className="py-4 text-sm">
-                    {formatDate(payment.due_date)}
-                  </td>
-
-                  <td className="py-4 text-sm">
-                    {formatDate(payment.paid_at)}
-                  </td>
-
-                  <td className="py-4">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-semibold capitalize ${getStatusStyle(
-                        payment.status
-                      )}`}
-                    >
-                      {payment.status}
-                    </span>
-                  </td>
-
-                </tr>
-              ))}
-
-              {filteredPayments.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className="py-8 text-center text-slate-400"
-                  >
-                    No payment records found.
-                  </td>
-                </tr>
-              )}
-
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Loan Details Modal */}
       {selectedLoan && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-
-          <div className="bg-white rounded-2xl p-6 w-full max-w-3xl shadow-xl max-h-[90vh] overflow-y-auto">
-
-            {/* Modal Header */}
-            <div className="flex justify-between items-center mb-5">
-
-              <div>
-                <h2 className="text-xl font-bold">
-                  Loan Details
-                </h2>
-
-                <p className="text-sm text-slate-500 mt-1">
-                  {(selectedLoan.id)}
-                </p>
-              </div>
-
-              <button
-                onClick={() => setSelectedLoan(null)}
-                className="p-2 hover:bg-slate-100 rounded-lg"
-              >
-                <X size={20} />
-              </button>
-
-            </div>
-
-            {/* Loan Information */}
-            <div className="grid sm:grid-cols-2 gap-5 mb-6">
-
-              <div>
-                <p className="text-sm text-slate-500">
-                  Customer
-                </p>
-
-                <p className="font-semibold">
-                  {selectedLoan.customer}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-sm text-slate-500">
-                  Loan ID
-                </p>
-
-                <p className="font-semibold">
-                  {(selectedLoan.id)}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-sm text-slate-500">
-                  Total Loan Amount
-                </p>
-
-                <p className="font-bold">
-                  {formatMoney(selectedLoan.totalAmount)}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-sm text-slate-500">
-                  EMI Amount
-                </p>
-
-                <p className="font-bold">
-                  {formatMoney(selectedLoan.emi)}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-sm text-slate-500">
-                  Total Installments
-                </p>
-
-                <p className="font-semibold">
-                  {selectedLoan.totalInstallments}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-sm text-slate-500">
-                  Paid Installments
-                </p>
-
-                <p className="font-semibold text-green-600">
-                  {selectedLoan.paidInstallments}
-                </p>
-              </div>
-
-            </div>
-
-            {/* Outstanding */}
-            <div className="bg-slate-50 p-4 rounded-xl mb-6">
-              <p className="text-sm text-slate-500">
-                Outstanding Balance
-              </p>
-
-              <p className="text-2xl font-bold mt-1">
-                {formatMoney(selectedLoan.outstanding)}
-              </p>
-            </div>
-
-            {/* Installment Schedule */}
-            <h3 className="font-bold text-lg mb-4">
-              Installment Schedule
-            </h3>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-left">
-
-                <thead>
-                  <tr className="border-b text-sm text-slate-500">
-                    <th className="pb-3">Installment</th>
-                    <th className="pb-3">Amount</th>
-                    <th className="pb-3">Due Date</th>
-                    <th className="pb-3">Paid Date</th>
-                    <th className="pb-3">Status</th>
-                    <th className="pb-3">Action</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {selectedLoan.installments.map((item) => {
-
-                    const isFirstPending =
-                      item.id === firstPendingInstallment?.id;
-
-                    return (
-                      <tr
-                        key={item.id}
-                        className="border-b last:border-0"
-                      >
-                        <td className="py-3 text-sm font-semibold">
-                          #{item.installment_number}
-                        </td>
-
-                        <td className="py-3 text-sm font-semibold">
-                          {formatMoney(Number(item.amount))}
-                        </td>
-
-                        <td className="py-3 text-sm">
-                          {formatDate(item.due_date)}
-                        </td>
-
-                        <td className="py-3 text-sm">
-                          {formatDate(item.paid_at)}
-                        </td>
-
-                        <td className="py-3">
-                          <span
-                            className={`px-3 py-1 rounded-full text-xs font-semibold capitalize ${getStatusStyle(
-                              item.status
-                            )}`}
-                          >
-                            {item.status}
-                          </span>
-                        </td>
-
-                        <td className="py-3">
-                          {isFirstPending && (
-                            <button
-                              onClick={() => handlePayEMI(item)}
-                              className="px-3 py-2 bg-green-600 text-white rounded-lg text-xs font-semibold hover:bg-green-700 transition-colors whitespace-nowrap"
-                            >
-                              <span className="flex items-center gap-1">
-                                <IndianRupee size={14} />
-                                Pay EMI
-                              </span>
-                            </button>
-                          )}
-                        </td>
-
-                      </tr>
-                    );
-                  })}
-                </tbody>
-
-              </table>
-            </div>
-
-            {/* Modal Footer */}
-            <button
-              onClick={() => setSelectedLoan(null)}
-              className="w-full border py-3 rounded-xl font-semibold mt-6 hover:bg-slate-50"
-            >
-              Close
-            </button>
-
-          </div>
-        </div>
+        <LoanDetailsModal
+          loan={selectedLoan}
+          loanStatuses={loanStatuses}
+          loanStatusesLoaded={loanStatusesLoaded}
+          closingLoanId={closingLoanId}
+          onClose={() => setSelectedLoan(null)}
+          onCloseLoan={handleCloseLoan}
+          onPayInstallment={setPaymentToConfirm}
+        />
       )}
 
+      {paymentToConfirm && (
+        <PaymentConfirmationModal
+          installment={paymentToConfirm}
+          payingInstallmentId={payingInstallmentId}
+          onCancel={() => setPaymentToConfirm(null)}
+          onConfirm={() => void handleConfirmPayment()}
+        />
+      )}
     </div>
   );
 };

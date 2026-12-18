@@ -24,6 +24,8 @@ const LoginPage: React.FC = () => {
       if (response.status) {
         // Store token in localStorage
         localStorage.setItem("adminToken", response.token);
+        localStorage.setItem("is_superadmin", response.admin.is_superadmin.toString());
+        localStorage.setItem("email", response.admin.email.toString());
 
         toast.success(response.message);
 

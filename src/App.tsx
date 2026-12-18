@@ -21,6 +21,7 @@ import Sidebar from "./components/Sidebar";
 import Navbar from "./components/Navbar";
 import Customers from "./pages/Customers";
 import CustomerDetails from "./pages/CustomerDetails";
+import AdminPage from "./pages/AdminPage";
 
 // Demo-only route protection.
 // Replace with backend-verified authentication.
@@ -92,6 +93,8 @@ const App: React.FC = () => {
             />
 
             <Route path="/payments" element={<Payments />} />
+
+            <Route path="/admin" element={<AdminPage />} />
 
           </Route>
         </Route>

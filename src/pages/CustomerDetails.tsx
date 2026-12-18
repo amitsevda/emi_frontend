@@ -19,6 +19,7 @@ import {
   Percent,
   CalendarDays,
   Plus,
+  ChevronRight,
 } from "lucide-react";
 
 import {
@@ -28,8 +29,32 @@ import {
 } from "../features/customers/customerSlice";
 
 import type { RootState, AppDispatch } from "../app/store";
+import type { CustomerLoan } from "../features/customers/customerSlice";
 import { createLoan } from "../services/api";
 import { toast } from "react-toastify";
+
+const formatCurrency = (amount: string | number) =>
+  `₹${Number(amount).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
+const getLoanStatusStyle = (status: string) => {
+  switch (status.toLowerCase()) {
+    case "disbursed":
+      return "bg-green-50 text-green-700";
+    case "approved":
+      return "bg-blue-50 text-blue-700";
+    case "pending":
+      return "bg-amber-50 text-amber-700";
+    case "rejected":
+      return "bg-red-50 text-red-700";
+    case "closed":
+      return "bg-slate-100 text-slate-700";
+    default:
+      return "bg-slate-100 text-slate-700";
+  }
+};
 
 const CustomerDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -50,6 +75,7 @@ const CustomerDetails: React.FC = () => {
     monthly_income: "",
     employment_type: "Salaried",
   });
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [isLoanModalOpen, setIsLoanModalOpen] = useState(false);
   const [loanLoading, setLoanLoading] = useState(false);
 
@@ -151,8 +177,49 @@ const CustomerDetails: React.FC = () => {
       monthly_income: String(selectedCustomer.monthly_income ?? ""),
       employment_type: selectedCustomer.employment_type || "Salaried",
     });
+    setFormErrors({});
 
     setIsEditModalOpen(true);
+  };
+
+  const validateField = (name: string, value: string) => {
+    const trimmedValue = value.trim();
+
+    switch (name) {
+      case "full_name":
+        if (!trimmedValue) return "Full name is required.";
+        if (trimmedValue.length < 2) {
+          return "Full name must be at least 2 characters.";
+        }
+        return "";
+      case "email":
+        if (!trimmedValue) return "Email address is required.";
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedValue)) {
+          return "Enter a valid email address.";
+        }
+        return "";
+      case "phone":
+        if (!trimmedValue) return "Phone number is required.";
+        if (!/^[6-9]/.test(trimmedValue)) {
+          return "Phone number must start from 6 to 9.";
+        }
+        if (!/^\d{10}$/.test(trimmedValue)) {
+          return "Phone number must contain exactly 10 digits.";
+        }
+        return "";
+      case "monthly_income":
+        if (!trimmedValue) return "Monthly income is required.";
+        if (!Number.isFinite(Number(trimmedValue)) || Number(trimmedValue) < 0) {
+          return "Enter a valid non-negative amount.";
+        }
+        return "";
+      case "address":
+        return trimmedValue ? "" : "Address is required.";
+      case "employment_type":
+        return trimmedValue ? "" : "Select an employment type.";
+      default:
+        return "";
+    }
   };
 
   // Handle input changes
@@ -160,10 +227,17 @@ const CustomerDetails: React.FC = () => {
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>,
   ) => {
     const { name, value } = e.target;
+    const nextValue =
+      name === "phone" ? value.replace(/\D/g, "").slice(0, 10) : value;
 
     setFormData((prev) => ({
       ...prev,
-      [name]: value,
+      [name]: nextValue,
+    }));
+
+    setFormErrors((prev) => ({
+      ...prev,
+      [name]: validateField(name, nextValue),
     }));
   };
 
@@ -173,24 +247,32 @@ const CustomerDetails: React.FC = () => {
 
     if (!selectedCustomer) return;
 
-    if (
-      !formData.full_name.trim() ||
-      !formData.email.trim() ||
-      !formData.phone.trim() ||
-      !formData.address.trim() ||
-      !formData.monthly_income
-    ) {
-      toast.error("Please fill all fields");
+    const fullName = formData.full_name.trim();
+    const email = formData.email.trim();
+    const phone = formData.phone.trim();
+    const address = formData.address.trim();
+    const monthlyIncome = Number(formData.monthly_income);
+    const errors = {
+      full_name: validateField("full_name", formData.full_name),
+      email: validateField("email", formData.email),
+      phone: validateField("phone", formData.phone),
+      monthly_income: validateField("monthly_income", formData.monthly_income),
+      address: validateField("address", formData.address),
+      employment_type: validateField("employment_type", formData.employment_type),
+    };
+
+    setFormErrors(errors);
+    if (Object.values(errors).some(Boolean)) {
       return;
     }
 
     const payload = {
       id: selectedCustomer.id,
-      full_name: formData.full_name.trim(),
-      email: formData.email.trim(),
-      phone: formData.phone.trim(),
-      address: formData.address.trim(),
-      monthly_income: Number(formData.monthly_income),
+      full_name: fullName,
+      email,
+      phone,
+      address,
+      monthly_income: monthlyIncome,
       employment_type: formData.employment_type,
     };
 
@@ -266,6 +348,7 @@ const CustomerDetails: React.FC = () => {
   }
 
   const customer = selectedCustomer;
+  const loans = customer.loans || [];
 
   const details = [
     { label: "Full Name", value: customer.full_name, icon: UserRound },
@@ -498,6 +581,130 @@ const CustomerDetails: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Customer Loans */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 sm:p-8">
+        <div className="flex items-center justify-between gap-4 mb-6">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">Customer Loans</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Loans and repayment overview for this customer.
+            </p>
+          </div>
+          <div className="w-11 h-11 shrink-0 rounded-xl bg-green-50 flex items-center justify-center">
+            <Wallet className="text-green-600" size={21} />
+          </div>
+        </div>
+
+        {customer.loan_summary && (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+            {[
+              {
+                label: "Total Loans",
+                value: customer.loan_summary.total_loans.toString(),
+              },
+              {
+                label: "Total Principal",
+                value: formatCurrency(customer.loan_summary.total_principal),
+              },
+              {
+                label: "Total Interest",
+                value: formatCurrency(customer.loan_summary.total_interest),
+              },
+              {
+                label: "Total Repayment",
+                value: formatCurrency(customer.loan_summary.total_repayment),
+              },
+            ].map((item) => (
+              <div key={item.label} className="rounded-xl bg-slate-50 p-4">
+                <p className="text-xs text-slate-500">{item.label}</p>
+                <p className="mt-1 font-semibold text-slate-800">{item.value}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {loans.length > 0 ? (
+          <div className="overflow-x-auto rounded-xl border border-slate-100">
+            <table className="w-full min-w-[1050px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Loan</th>
+                  <th className="px-4 py-3 font-semibold">Principal</th>
+                  <th className="px-4 py-3 font-semibold">Interest</th>
+                  <th className="px-4 py-3 font-semibold">Total Repayment</th>
+                  <th className="px-4 py-3 font-semibold">Monthly EMI</th>
+                  <th className="px-4 py-3 font-semibold">Tenure</th>
+                  <th className="px-4 py-3 font-semibold">Paid</th>
+                  <th className="px-4 py-3 font-semibold">Outstanding</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3" aria-label="View loan details" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loans.map((loan: CustomerLoan) => (
+                  <tr
+                    key={loan.id}
+                    role="link"
+                    tabIndex={0}
+                    aria-label={`View loan ${loan.id} details`}
+                    onClick={() => navigate(`/loans/${loan.id}`)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        navigate(`/loans/${loan.id}`);
+                      }
+                    }}
+                    className="cursor-pointer text-slate-700 transition hover:bg-blue-50/60 focus:bg-blue-50 focus:outline-none"
+                  >
+                    <td className="whitespace-nowrap px-4 py-4 font-semibold text-slate-800">
+                      #{loan.id}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      {formatCurrency(loan.principal_amount)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      {formatCurrency(loan.interest_amount)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 font-medium text-slate-800">
+                      {formatCurrency(loan.total_repayment)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      {formatCurrency(loan.monthly_emi)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      {loan.tenure_months} months
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      {formatCurrency(loan.total_paid)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 font-medium text-slate-800">
+                      {formatCurrency(loan.outstanding_amount)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${getLoanStatusStyle(
+                          loan.status,
+                        )}`}
+                      >
+                        {loan.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-4 text-right">
+                      <ChevronRight className="text-slate-400" size={18} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">
+            This customer has no loans yet.
+          </p>
+        )}
+      </div>
+
       {/* Create Loan Modal */}
       {isLoanModalOpen && (
         <div
@@ -678,16 +885,8 @@ const CustomerDetails: React.FC = () => {
       )}
       {/* Edit Customer Modal */}
       {isEditModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => {
-            if (!adding) setIsEditModalOpen(false);
-          }}
-        >
-          <div
-            className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-6 border-b border-slate-100">
               <div>
@@ -711,12 +910,16 @@ const CustomerDetails: React.FC = () => {
             </div>
 
             {/* Edit Form */}
-            <form onSubmit={handleUpdateCustomer} className="p-6 space-y-5">
+            <form
+              onSubmit={handleUpdateCustomer}
+              noValidate
+              className="p-6 space-y-5"
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Full Name */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Full Name
+                    Full Name <span className="text-red-500">*</span>
                   </label>
 
                   <input
@@ -724,16 +927,22 @@ const CustomerDetails: React.FC = () => {
                     name="full_name"
                     placeholder="Customer Full Name"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.full_name)}
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 ${
+                      formErrors.full_name ? "border-red-500" : "border-slate-200"
+                    }`}
                     value={formData.full_name}
                     onChange={handleChange}
                   />
+                  {formErrors.full_name && (
+                    <p className="mt-1 text-sm text-red-600">{formErrors.full_name}</p>
+                  )}
                 </div>
 
                 {/* Email */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Email Address
+                    Email Address <span className="text-red-500">*</span>
                   </label>
 
                   <input
@@ -741,33 +950,49 @@ const CustomerDetails: React.FC = () => {
                     name="email"
                     placeholder="Customer Email"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.email)}
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 ${
+                      formErrors.email ? "border-red-500" : "border-slate-200"
+                    }`}
                     value={formData.email}
                     onChange={handleChange}
                   />
+                  {formErrors.email && (
+                    <p className="mt-1 text-sm text-red-600">{formErrors.email}</p>
+                  )}
                 </div>
 
                 {/* Phone */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Phone Number
+                    Phone Number <span className="text-red-500">*</span>
                   </label>
 
                   <input
                     type="tel"
+                    inputMode="numeric"
                     name="phone"
                     placeholder="Customer Phone"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    maxLength={10}
+                    aria-invalid={Boolean(formErrors.phone)}
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 ${
+                      formErrors.phone ? "border-red-500" : "border-slate-200"
+                    }`}
                     value={formData.phone}
                     onChange={handleChange}
                   />
+                  {formErrors.phone ? (
+                    <p className="mt-1 text-sm text-red-600">{formErrors.phone}</p>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500">Enter exactly 10 digits.</p>
+                  )}
                 </div>
 
                 {/* Monthly Income */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Monthly Income
+                    Monthly Income <span className="text-red-500">*</span>
                   </label>
 
                   <input
@@ -775,17 +1000,24 @@ const CustomerDetails: React.FC = () => {
                     name="monthly_income"
                     placeholder="Monthly Income"
                     min="0"
+                    step="0.01"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.monthly_income)}
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 ${
+                      formErrors.monthly_income ? "border-red-500" : "border-slate-200"
+                    }`}
                     value={formData.monthly_income}
                     onChange={handleChange}
                   />
+                  {formErrors.monthly_income && (
+                    <p className="mt-1 text-sm text-red-600">{formErrors.monthly_income}</p>
+                  )}
                 </div>
 
                 {/* Address */}
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Address
+                    Address <span className="text-red-500">*</span>
                   </label>
 
                   <input
@@ -793,21 +1025,31 @@ const CustomerDetails: React.FC = () => {
                     name="address"
                     placeholder="Customer Address"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.address)}
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 ${
+                      formErrors.address ? "border-red-500" : "border-slate-200"
+                    }`}
                     value={formData.address}
                     onChange={handleChange}
                   />
+                  {formErrors.address && (
+                    <p className="mt-1 text-sm text-red-600">{formErrors.address}</p>
+                  )}
                 </div>
 
                 {/* Employment Type */}
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Employment Type
+                    Employment Type <span className="text-red-500">*</span>
                   </label>
 
                   <select
                     name="employment_type"
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                    required
+                    aria-invalid={Boolean(formErrors.employment_type)}
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 bg-white ${
+                      formErrors.employment_type ? "border-red-500" : "border-slate-200"
+                    }`}
                     value={formData.employment_type}
                     onChange={handleChange}
                   >
@@ -816,6 +1058,9 @@ const CustomerDetails: React.FC = () => {
                     <option value="Business">Business</option>
                     <option value="Unemployed">Unemployed</option>
                   </select>
+                  {formErrors.employment_type && (
+                    <p className="mt-1 text-sm text-red-600">{formErrors.employment_type}</p>
+                  )}
                 </div>
               </div>
 

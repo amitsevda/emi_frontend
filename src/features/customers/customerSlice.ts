@@ -1,4 +1,5 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import axios from "axios";
 
 import {
   addCustomer as addCustomerApi,
@@ -6,6 +7,28 @@ import {
   getCustomerData as getCustomerDataApi,
   updateCustomerData as updateCustomerDataApi,
 } from "../../services/api";
+
+export interface CustomerLoan {
+  id: number;
+  principal_amount: string;
+  flat_interest_rate: string;
+  tenure_months: number;
+  interest_amount: string;
+  total_repayment: string;
+  monthly_emi: string;
+  status: string;
+  disbursed_at: string | null;
+  created_at: string;
+  total_paid: string;
+  outstanding_amount: string;
+}
+
+export interface CustomerLoanSummary {
+  total_loans: number;
+  total_principal: string;
+  total_interest: string;
+  total_repayment: string;
+}
 
 interface Customer {
   id: number;
@@ -15,15 +38,37 @@ interface Customer {
   address: string;
   monthly_income: number;
   employment_type: string;
+  loans?: CustomerLoan[];
+  loan_summary?: CustomerLoanSummary;
+}
+
+interface CustomerPagination {
+  totalRecords: number;
+  currentPage: number;
+  limit: number;
+  totalPages: number;
+}
+
+interface FetchCustomersResult {
+  customers: Customer[];
+  pagination: CustomerPagination;
+}
+
+interface FetchCustomersParams {
+  page: number;
+  limit: number;
+  search: string;
 }
 
 interface CustomerState {
   customers: Customer[];
+  pagination: CustomerPagination;
   selectedCustomer: Customer | null;
   loading: boolean;
   detailsLoading: boolean;
   adding: boolean;
   error: string | null;
+  fetchRequestId?: string;
 }
 
 interface UpdateCustomerPayload {
@@ -38,6 +83,12 @@ interface UpdateCustomerPayload {
 
 const initialState: CustomerState = {
   customers: [],
+  pagination: {
+    totalRecords: 0,
+    currentPage: 1,
+    limit: 10,
+    totalPages: 1,
+  },
   selectedCustomer: null,
   loading: false,
   detailsLoading: false,
@@ -48,13 +99,46 @@ const initialState: CustomerState = {
 // GET CUSTOMERS
 export const fetchCustomers = createAsyncThunk(
   "customers/fetchCustomers",
-  async (_, { rejectWithValue }) => {
+  async (
+    params: FetchCustomersParams | void,
+    { rejectWithValue },
+  ): Promise<FetchCustomersResult | ReturnType<typeof rejectWithValue>> => {
     try {
-      const response = await getCustomersApi();
-      return response.data || response.customers || response;
-    } catch (error: any) {
+      const response = params
+        ? await getCustomersApi(params.page, params.limit, params.search)
+        : await getCustomersApi();
+      const payload = response.data || response;
+      const customers = Array.isArray(payload)
+        ? payload
+        : payload.customers;
+      const pagination = payload.pagination || response.pagination;
+
+      if (
+        !Array.isArray(customers) ||
+        typeof pagination?.totalRecords !== "number" ||
+        typeof pagination.currentPage !== "number" ||
+        typeof pagination.limit !== "number" ||
+        typeof pagination.totalPages !== "number"
+      ) {
+        throw new Error("Invalid customers response.");
+      }
+
+      return {
+        customers,
+        pagination: {
+          ...pagination,
+          totalPages: Math.max(1, pagination.totalPages),
+        },
+      };
+    } catch (error: unknown) {
+      const message = axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || "Failed to fetch customers"
+        : error instanceof Error
+          ? error.message
+          : "Failed to fetch customers";
+
       return rejectWithValue(
-        error.response?.data?.message || "Failed to fetch customers",
+        message,
       );
     }
   },
@@ -66,8 +150,17 @@ export const fetchCustomerById = createAsyncThunk(
   async (id: number, { rejectWithValue }) => {
     try {
       const response = await getCustomerDataApi(id);
+      const data = response.data || response;
 
-      return response.data || response.customer || response;
+      if (data.customer) {
+        return {
+          ...data.customer,
+          loans: data.loans || [],
+          loan_summary: data.loan_summary,
+        };
+      }
+
+      return data.customer || data;
     } catch (error: any) {
       return rejectWithValue(
         error.response?.data?.message || "Failed to fetch customer details",
@@ -138,7 +231,10 @@ const customerSlice = createSlice({
         }
 
         if (state.selectedCustomer?.id === updatedCustomer.id) {
-          state.selectedCustomer = updatedCustomer;
+          state.selectedCustomer = {
+            ...state.selectedCustomer,
+            ...updatedCustomer,
+          };
         }
       })
 
@@ -147,19 +243,27 @@ const customerSlice = createSlice({
         state.error = action.payload as string;
       })
       // FETCH CUSTOMERS
-      .addCase(fetchCustomers.pending, (state) => {
+      .addCase(fetchCustomers.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.fetchRequestId = action.meta.requestId;
       })
 
       .addCase(fetchCustomers.fulfilled, (state, action) => {
+        if (state.fetchRequestId !== action.meta.requestId) return;
+
         state.loading = false;
-        state.customers = action.payload;
+        state.customers = action.payload.customers;
+        state.pagination = action.payload.pagination;
+        state.fetchRequestId = undefined;
       })
 
       .addCase(fetchCustomers.rejected, (state, action) => {
+        if (state.fetchRequestId !== action.meta.requestId) return;
+
         state.loading = false;
         state.error = action.payload as string;
+        state.fetchRequestId = undefined;
       })
 
       // FETCH CUSTOMER BY ID
