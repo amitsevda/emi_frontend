@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Plus, Eye, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Loader2, Search } from "lucide-react";
 
 import { getAllLoans } from "../services/api";
 import type { RootState, AppDispatch } from "../app/store";
@@ -15,64 +15,82 @@ const Loans: React.FC = () => {
   const { loans } = useSelector((state: RootState) => state.loans);
 
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [status, setStatus] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Fetch all loans
-  const fetchLoans = async () => {
-    try {
-      setLoading(true);
-      setError("");
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+    }, 350);
 
-      const response = await getAllLoans();
-
-      const formattedLoans = response.loans.map((loan: any) => ({
-        id: loan.id,
-        customerId: loan.customer_id,
-        principalAmount: Number(loan.principal_amount),
-        interestRate: Number(loan.flat_interest_rate),
-        tenureMonths: loan.tenure_months,
-        emiAmount: Number(loan.monthly_emi),
-        status: loan.status,
-
-        interestAmount: Number(loan.interest_amount),
-        totalRepayment: Number(loan.total_repayment),
-        disbursedAt: loan.disbursed_at,
-        createdAt: loan.created_at,
-        updatedAt: loan.updated_at,
-        fullName: loan.full_name,
-        email: loan.email,
-        phone: loan.phone,
-      }));
-
-      dispatch(setLoans(formattedLoans));
-    } catch (error: any) {
-      console.error("Error fetching loans:", error);
-
-      setError(
-        error.response?.data?.message || "Failed to fetch loans."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+    return () => window.clearTimeout(timeout);
+  }, [searchTerm]);
 
   useEffect(() => {
+    let isCurrentRequest = true;
+
+    const fetchLoans = async () => {
+      try {
+        setLoading(true);
+        setError("");
+
+        const response = await getAllLoans(page, limit, status, debouncedSearch);
+        const safeTotalPages = Math.max(1, response.pagination.totalPages);
+
+        if (!isCurrentRequest) return;
+
+        if (page > safeTotalPages) {
+          setTotalPages(safeTotalPages);
+          setPage(safeTotalPages);
+          return;
+        }
+
+        const formattedLoans = response.loans.map((loan: any) => ({
+          id: loan.id,
+          customerId: loan.customer_id,
+          principalAmount: Number(loan.principal_amount),
+          interestRate: Number(loan.flat_interest_rate),
+          tenureMonths: loan.tenure_months,
+          emiAmount: Number(loan.monthly_emi),
+          status: loan.status,
+          interestAmount: Number(loan.interest_amount),
+          totalRepayment: Number(loan.total_repayment),
+          disbursedAt: loan.disbursed_at,
+          createdAt: loan.created_at,
+          updatedAt: loan.updated_at,
+          fullName: loan.full_name,
+          email: loan.email,
+          phone: loan.phone,
+        }));
+
+        dispatch(setLoans(formattedLoans));
+        setTotal(response.pagination.totalRecords);
+        setTotalPages(safeTotalPages);
+      } catch (requestError: any) {
+        console.error("Error fetching loans:", requestError);
+
+        if (isCurrentRequest) {
+          setError(
+            requestError.response?.data?.message || "Failed to fetch loans."
+          );
+        }
+      } finally {
+        if (isCurrentRequest) setLoading(false);
+      }
+    };
+
     fetchLoans();
-  }, []);
-
-  // Search functionality
-  const filteredLoans = loans.filter((loan) => {
-    const search = searchTerm.toLowerCase();
-
-    return (
-      (loan.fullName || "").toLowerCase().includes(search) ||
-      (loan.phone || "").includes(search) ||
-      (loan.email || "").toLowerCase().includes(search) ||
-      loan.id.toString().includes(search) ||
-      loan.status.toLowerCase().includes(search)
-    );
-  });
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [debouncedSearch, dispatch, limit, page, refreshKey, status]);
 
   // Currency formatting
   const formatCurrency = (amount: number) => {
@@ -90,6 +108,7 @@ const Loans: React.FC = () => {
         return "bg-green-100 text-green-700";
 
       case "disbursed":
+      case "active":
         return "bg-blue-100 text-blue-700";
 
       case "pending":
@@ -125,20 +144,67 @@ const Loans: React.FC = () => {
       {/* Loan Table */}
       <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm">
 
-        {/* Search */}
-        <div className="relative max-w-sm mb-6">
-          <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            size={18}
-          />
-
-          <input
-            type="text"
-            placeholder="Search loan..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full border rounded-xl pl-10 pr-4 py-3 outline-none focus:ring-2 focus:ring-blue-500"
-          />
+        {/* Search and filters */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full max-w-sm">
+            <Search
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              size={18}
+            />
+            <input
+              type="text"
+              placeholder="Search loan..."
+              value={searchTerm}
+              onChange={(event) => {
+                setSearchTerm(event.target.value);
+                setPage(1);
+              }}
+              aria-label="Search loans"
+              className="w-full border rounded-xl pl-10 pr-10 py-3 outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {searchTerm.trim() !== debouncedSearch && (
+              <Loader2
+                className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-blue-600"
+                size={17}
+                aria-label="Searching loans"
+              />
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm text-slate-500">
+              Status
+              <select
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  setPage(1);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-slate-700 outline-none focus:ring-2 focus:ring-blue-100"
+              >
+                <option value="ALL">All statuses</option>
+                <option value="PENDING">Pending</option>
+                <option value="APPROVED">Approved</option>
+                <option value="DISBURSED">Disbursed</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="CLOSED">Closed</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-500">
+              Rows per page
+              <select
+                value={limit}
+                onChange={(event) => {
+                  setLimit(Number(event.target.value));
+                  setPage(1);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-slate-700 outline-none focus:ring-2 focus:ring-blue-100"
+              >
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         {/* Error */}
@@ -147,7 +213,7 @@ const Loans: React.FC = () => {
             {error}
 
             <button
-              onClick={fetchLoans}
+              onClick={() => setRefreshKey((current) => current + 1)}
               className="ml-2 underline font-semibold"
             >
               Retry
@@ -176,17 +242,20 @@ const Loans: React.FC = () => {
               {loading ? (
                 <tr>
                   <td colSpan={8} className="text-center py-10 text-slate-500">
-                    Loading loans...
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="animate-spin text-blue-600" size={18} />
+                      Loading loans...
+                    </span>
                   </td>
                 </tr>
-              ) : filteredLoans.length === 0 ? (
+              ) : loans.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="text-center py-10 text-slate-500">
                     No loans found.
                   </td>
                 </tr>
               ) : (
-                filteredLoans.map((loan) => (
+                loans.map((loan) => (
                   <tr
                     key={loan.id}
                     onClick={() => navigate(`/loans/${loan.id}`)}
@@ -249,9 +318,41 @@ const Loans: React.FC = () => {
           </table>
         </div>
 
-        {/* Total */}
-        <div className="mt-5 text-sm text-slate-500">
-          Showing {filteredLoans.length} of {loans.length} loans
+        {/* Pagination */}
+        <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-slate-500">
+            {total === 0
+              ? "No loans to show"
+              : `Showing ${(page - 1) * limit + 1}–${Math.min(
+                  (page - 1) * limit + loans.length,
+                  total
+                )} of ${total} loans`}
+          </p>
+          <nav aria-label="Loan pages" className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              disabled={page <= 1 || loading}
+              aria-label="Previous page"
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <span className="px-3 text-sm text-slate-600">
+              Page {page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setPage((current) => Math.min(totalPages, current + 1))
+              }
+              disabled={page >= totalPages || loading}
+              aria-label="Next page"
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </nav>
         </div>
 
       </div>

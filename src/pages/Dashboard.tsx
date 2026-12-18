@@ -287,38 +287,54 @@ const Dashboard: React.FC = () => {
 
 
         {/* Loan Summary */}
-        <div className="bg-[#102A43] rounded-2xl p-6 text-white">
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
 
-          <h2 className="font-bold text-lg">
-            Loan Summary
-          </h2>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-bold text-lg text-slate-800">
+                Loan Summary
+              </h2>
 
-          <p className="text-slate-300 text-sm mt-1">
-            Current loan distribution
-          </p>
+              <p className="text-sm text-slate-500 mt-1">
+                Current loan distribution
+              </p>
+            </div>
 
-          <div className="mt-8 space-y-6">
+            <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Wallet size={21} />
+            </div>
+          </div>
+
+          <div className="mt-6 space-y-5">
 
             {[
               {
                 label: "Active",
                 count: loanSummary.active,
-                color: "bg-green-400",
+                dot: "bg-green-500",
+                progress: "bg-green-500",
+                badge: "bg-green-50 text-green-700",
               },
               {
                 label: "Closed",
                 count: loanSummary.closed,
-                color: "bg-blue-400",
+                dot: "bg-blue-500",
+                progress: "bg-blue-500",
+                badge: "bg-blue-50 text-blue-700",
               },
               {
                 label: "Pending",
                 count: loanSummary.pending,
-                color: "bg-yellow-400",
+                dot: "bg-yellow-500",
+                progress: "bg-yellow-500",
+                badge: "bg-yellow-50 text-yellow-700",
               },
               {
                 label: "Rejected",
                 count: loanSummary.rejected,
-                color: "bg-red-400",
+                dot: "bg-red-500",
+                progress: "bg-red-500",
+                badge: "bg-red-50 text-red-700",
               },
             ].map((item) => {
 
@@ -327,14 +343,27 @@ const Dashboard: React.FC = () => {
               return (
                 <div key={item.label}>
 
-                  <div className="flex justify-between text-sm mb-2">
-                    <span>{item.label}</span>
-                    <span>{itemPercentage}%</span>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${item.dot}`} />
+                      <span className="text-sm font-medium text-slate-700">
+                        {item.label}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${item.badge}`}>
+                        {item.count}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-500 w-9 text-right">
+                        {itemPercentage}%
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="h-2 bg-slate-600 rounded-full">
+                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      className={`h-2 ${item.color} rounded-full`}
+                      className={`h-2 ${item.progress} rounded-full transition-all duration-500`}
                       style={{
                         width: `${itemPercentage}%`,
                       }}
@@ -347,19 +376,21 @@ const Dashboard: React.FC = () => {
 
           </div>
 
-          <div className="border-t border-slate-600 mt-8 pt-5">
+          <div className="border-t border-slate-100 mt-6 pt-5">
 
-            <p className="text-sm text-slate-300">
+            <p className="text-sm text-slate-500">
               Total loan applications
             </p>
 
             <div className="flex justify-between items-center mt-2">
 
-              <h3 className="text-3xl font-bold">
+              <h3 className="text-3xl font-bold text-slate-800">
                 {totalLoans}
               </h3>
 
-              <ArrowUpRight className="text-green-400" size={25} />
+              <div className="w-10 h-10 rounded-xl bg-green-50 flex items-center justify-center">
+                <ArrowUpRight className="text-green-600" size={21} />
+              </div>
 
             </div>
 

@@ -8,9 +8,15 @@ interface NavbarProps {
 
 const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
   const navigate = useNavigate();
+  const email = localStorage.getItem("email") || "";
+  const initial = email.trim().charAt(0).toUpperCase() || "A";
+  const role =
+    localStorage.getItem("is_superadmin") === "true" ? "Super admin" : "Member";
 
   const handleLogout = () => {
     localStorage.removeItem("adminToken");
+    localStorage.removeItem("is_superadmin");
+    localStorage.removeItem("email");
     navigate("/login");
   };
 
@@ -43,16 +49,21 @@ const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
 
         <div className="hidden sm:block text-right">
           <p className="text-sm font-semibold text-slate-800">
-            Admin User
+            {email || "Admin"}
           </p>
           <p className="text-xs text-slate-500">
-            Administrator
+            {role}
           </p>
         </div>
 
-        <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
-          A
-        </div>
+        <button
+          onClick={() => navigate("/admin")}
+          title="Administration"
+          aria-label="Open administration settings"
+          className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold cursor-pointer transition hover:bg-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+        >
+          {initial}
+        </button>
 
         <button
           onClick={handleLogout}

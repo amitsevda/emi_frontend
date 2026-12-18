@@ -33,6 +33,8 @@ interface Installment {
   installment_number: number;
   due_date: string;
   amount: string;
+  principal_amount: string;
+  interest_amount: string;
   status: string;
 }
 
@@ -176,9 +178,18 @@ const LoanDetails: React.FC = () => {
       // Close loan uses a separate PUT API
       if (action === "close") {
         await closeLoan(loanId);
+        setLoan((currentLoan) =>
+          currentLoan ? { ...currentLoan, status: newStatus } : currentLoan
+        );
       } else {
         // Approve, reject and disburse use PATCH APIs
-        await updateLoanStatusApi(loanId, action);
+        const data = await updateLoanStatusApi(loanId, action);
+        if (!data || !data.status) {
+          throw new Error(data?.message || "Failed to update loan status");
+        } else {
+          // Refresh loan details after status update
+          await fetchLoanDetails();
+        }
       }
 
       // Update Redux
@@ -188,9 +199,6 @@ const LoanDetails: React.FC = () => {
           status: newStatus,
         })
       );
-
-      // Refresh loan details
-      await fetchLoanDetails();
 
       toast.success(`Loan ${newStatus} successfully`);
 
@@ -326,11 +334,11 @@ const LoanDetails: React.FC = () => {
         </h2>
 
         <button
-          onClick={() => navigate("/loans")}
+          onClick={() => navigate(-1)}
           className="mt-5 flex items-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-white hover:bg-green-700"
         >
           <ArrowLeft size={18} />
-          Back to Loans
+          Back
         </button>
       </div>
     );
@@ -345,11 +353,11 @@ const LoanDetails: React.FC = () => {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <button
-            onClick={() => navigate("/loans")}
+            onClick={() => navigate(-1)}
             className="mb-3 flex items-center gap-2 text-sm text-gray-500 transition hover:text-green-600"
           >
             <ArrowLeft size={18} />
-            Back to Loans
+            Back
           </button>
 
           <h1 className="text-2xl font-bold text-gray-800">
@@ -607,7 +615,13 @@ const LoanDetails: React.FC = () => {
                     Due Date
                   </th>
                   <th className="whitespace-nowrap px-5 py-4 font-medium">
-                    Amount
+                    Principal
+                  </th>
+                  <th className="whitespace-nowrap px-5 py-4 font-medium">
+                    Interest
+                  </th>
+                  <th className="whitespace-nowrap px-5 py-4 font-medium">
+                    Installment Amount
                   </th>
                   <th className="whitespace-nowrap px-5 py-4 font-medium">
                     Status
@@ -627,6 +641,14 @@ const LoanDetails: React.FC = () => {
 
                     <td className="whitespace-nowrap px-5 py-4 text-gray-600">
                       {formatDate(installment.due_date)}
+                    </td>
+
+                    <td className="whitespace-nowrap px-5 py-4 font-medium text-gray-800">
+                      {formatCurrency(installment.principal_amount)}
+                    </td>
+
+                    <td className="whitespace-nowrap px-5 py-4 text-gray-600">
+                      {formatCurrency(installment.interest_amount)}
                     </td>
 
                     <td className="whitespace-nowrap px-5 py-4 font-medium text-gray-800">

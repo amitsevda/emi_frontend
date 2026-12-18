@@ -7,6 +7,7 @@ repayment schedules, and record EMI payments.
 ## Features
 
 - Admin login with bearer-token authentication
+- Administration page for changing the signed-in administrator's password
 - Dashboard with customer, loan, disbursement, and payment summaries
 - Customer listing, creation, viewing, and editing
 - Loan listing, detail views, approval, rejection, disbursement, and closing
@@ -96,6 +97,7 @@ npm run preview
 | `/loans` | Loan application management |
 | `/loans/:id` | Loan details and status actions |
 | `/payments` | Repayment schedules and EMI payments |
+| `/admin` | Administrator account and password settings |
 
 Protected application routes require an `adminToken` value in browser local
 storage. The login page requests a token from the backend and stores it after
@@ -130,6 +132,7 @@ API calls send a bearer token from `localStorage` using the
 Authentication and application endpoints currently include:
 
 - `POST /auth/login`
+- `POST /auth/change-password` (authenticated; accepts `currentPassword` and `newPassword`)
 - `GET, POST /customers`
 - `GET, PUT /customers/:id`
 - `GET, POST /loans`

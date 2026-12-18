@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, Plus, Eye, X } from "lucide-react";
+import {
+  Search,
+  Plus,
+  Eye,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+} from "lucide-react";
 
 import { useAppDispatch, useAppSelector } from "../app/hooks";
 
@@ -8,18 +16,80 @@ import {
   addCustomer,
   fetchCustomers,
 } from "../features/customers/customerSlice";
+import { toast } from "react-toastify";
+
+type CustomerFormField =
+  | "full_name"
+  | "email"
+  | "phone"
+  | "address"
+  | "monthly_income"
+  | "employment_type";
+
+type CustomerFormErrors = Partial<Record<CustomerFormField, string>>;
+
+const customerFormFields: CustomerFormField[] = [
+  "full_name",
+  "email",
+  "phone",
+  "address",
+  "monthly_income",
+  "employment_type",
+];
+
+const validateCustomerField = (
+  field: CustomerFormField,
+  value: string,
+): string => {
+  if (!value.trim()) {
+    const labels: Record<CustomerFormField, string> = {
+      full_name: "Full name",
+      email: "Email address",
+      phone: "Phone number",
+      address: "Address",
+      monthly_income: "Monthly income",
+      employment_type: "Employment type",
+    };
+    return `${labels[field]} is required.`;
+  }
+
+  if (field === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) {
+    return "Enter a valid email address.";
+  }
+
+  if (field === "phone") {
+    if (!/^[6-9]/.test(value)) {
+      return "Phone number must start with a digit from 6 to 9.";
+    }
+    if (!/^[6-9]\d{9}$/.test(value)) {
+      return "Phone number must contain exactly 10 digits.";
+    }
+  }
+
+  if (
+    field === "monthly_income" &&
+    (!Number.isFinite(Number(value)) || Number(value) < 0)
+  ) {
+    return "Enter a valid non-negative monthly income.";
+  }
+
+  return "";
+};
 
 const Customers: React.FC = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
 
-  const { customers, loading, adding, error } = useAppSelector(
+  const { customers, pagination, loading, adding, error } = useAppSelector(
     (state) => state.customers,
   );
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
   const [showForm, setShowForm] = useState(false);
-  const [phoneError, setPhoneError] = useState("");
+  const [formErrors, setFormErrors] = useState<CustomerFormErrors>({});
 
   const [formData, setFormData] = useState({
     full_name: "",
@@ -30,17 +100,17 @@ const Customers: React.FC = () => {
     employment_type: "Salaried",
   });
 
-  // Fetch customers when component mounts.
   useEffect(() => {
-    dispatch(fetchCustomers());
-  }, [dispatch]);
+    const timeout = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 350);
 
-  // Search customers.
-  const filteredCustomers = customers.filter((customer) =>
-    `${customer.full_name} ${customer.email} ${customer.phone}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+    return () => window.clearTimeout(timeout);
+  }, [search]);
+
+  useEffect(() => {
+    void dispatch(fetchCustomers({ page, limit, search: debouncedSearch }));
+  }, [debouncedSearch, dispatch, limit, page]);
 
   // Reset form.
   const resetForm = () => {
@@ -52,30 +122,37 @@ const Customers: React.FC = () => {
       monthly_income: "",
       employment_type: "Salaried",
     });
-    setPhoneError("");
+    setFormErrors({});
+  };
+
+  const updateFormField = (field: CustomerFormField, value: string) => {
+    setFormData((current) => ({ ...current, [field]: value }));
+
+    const fieldError = validateCustomerField(field, value);
+    setFormErrors((current) => {
+      const next = { ...current };
+      if (fieldError) {
+        next[field] = fieldError;
+      } else {
+        delete next[field];
+      }
+      return next;
+    });
   };
 
   // Add customer.
   const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (
-      !formData.full_name.trim() ||
-      !formData.email.trim() ||
-      !formData.phone.trim() ||
-      !formData.address.trim() ||
-      !formData.monthly_income
-    ) {
-      alert("Please fill all fields");
+    const validationErrors: CustomerFormErrors = {};
+    customerFormFields.forEach((field) => {
+      const fieldError = validateCustomerField(field, formData[field]);
+      if (fieldError) validationErrors[field] = fieldError;
+    });
+    setFormErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) {
       return;
     }
-
-    if (!/^\d{10}$/.test(formData.phone.trim())) {
-      setPhoneError("Phone number must contain exactly 10 digits");
-      return;
-    }
-
-    setPhoneError("");
 
     const payload = {
       full_name: formData.full_name.trim(),
@@ -89,12 +166,19 @@ const Customers: React.FC = () => {
     try {
       await dispatch(addCustomer(payload)).unwrap();
 
-      alert("Customer added successfully!");
+      toast.success("Customer added successfully!");
 
       resetForm();
       setShowForm(false);
+      if (page === 1) {
+        void dispatch(
+          fetchCustomers({ page: 1, limit, search: debouncedSearch }),
+        );
+      } else {
+        setPage(1);
+      }
     } catch (error: any) {
-      alert(error || "Failed to add customer");
+      toast.error(error || "Failed to add customer");
     }
   };
 
@@ -112,7 +196,7 @@ const Customers: React.FC = () => {
 
         <button
           onClick={() => {
-            setPhoneError("");
+            setFormErrors({});
             setShowForm(true);
           }}
           className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 rounded-xl cursor-pointer transition"
@@ -128,7 +212,7 @@ const Customers: React.FC = () => {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 h-full backdrop-blur-sm p-4"
           onClick={() => {
             if (!adding) {
-              setPhoneError("");
+              setFormErrors({});
               setShowForm(false);
             }
           }}
@@ -153,7 +237,7 @@ const Customers: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!adding) {
-                    setPhoneError("");
+                    setFormErrors({});
                     setShowForm(false);
                   }
                 }}
@@ -165,140 +249,243 @@ const Customers: React.FC = () => {
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleAddCustomer} className="p-6 space-y-5">
+            <form
+              onSubmit={handleAddCustomer}
+              noValidate
+              className="p-6 space-y-5"
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Full Name */}
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Full Name
+                  <label
+                    htmlFor="customer-full-name"
+                    className="block text-sm font-medium text-slate-700 mb-2"
+                  >
+                    Full Name <span className="text-red-500">*</span>
                   </label>
 
                   <input
+                    id="customer-full-name"
                     type="text"
                     placeholder="Customer Full Name"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.full_name)}
+                    aria-describedby={
+                      formErrors.full_name ? "customer-full-name-error" : undefined
+                    }
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 ${
+                      formErrors.full_name
+                        ? "border-red-500 focus:ring-red-500"
+                        : "border-slate-200 focus:ring-blue-500"
+                    }`}
                     value={formData.full_name}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        full_name: e.target.value,
-                      })
+                    onChange={(event) =>
+                      updateFormField("full_name", event.target.value)
                     }
                   />
+                  {formErrors.full_name && (
+                    <p
+                      id="customer-full-name-error"
+                      role="alert"
+                      className="mt-1 text-sm text-red-500"
+                    >
+                      {formErrors.full_name}
+                    </p>
+                  )}
                 </div>
 
                 {/* Email */}
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Email Address
+                  <label
+                    htmlFor="customer-email"
+                    className="block text-sm font-medium text-slate-700 mb-2"
+                  >
+                    Email Address <span className="text-red-500">*</span>
                   </label>
 
                   <input
+                    id="customer-email"
                     type="email"
                     placeholder="Email Address"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.email)}
+                    aria-describedby={
+                      formErrors.email ? "customer-email-error" : undefined
+                    }
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 ${
+                      formErrors.email
+                        ? "border-red-500 focus:ring-red-500"
+                        : "border-slate-200 focus:ring-blue-500"
+                    }`}
                     value={formData.email}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        email: e.target.value,
-                      })
+                    onChange={(event) =>
+                      updateFormField("email", event.target.value)
                     }
                   />
+                  {formErrors.email && (
+                    <p
+                      id="customer-email-error"
+                      role="alert"
+                      className="mt-1 text-sm text-red-500"
+                    >
+                      {formErrors.email}
+                    </p>
+                  )}
                 </div>
 
                 {/* Phone */}
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
+                  <label
+                    htmlFor="customer-phone"
+                    className="block text-sm font-medium text-slate-700 mb-2"
+                  >
                     Phone Number <span className="text-red-500">*</span>
                   </label>
 
                   <input
+                    id="customer-phone"
                     type="tel"
                     placeholder="Phone Number"
                     required
                     inputMode="numeric"
-                    pattern="[0-9]{10}"
+                    pattern="[6-9][0-9]{9}"
                     maxLength={10}
-                    title="Enter exactly 10 digits"
+                    title="Enter exactly 10 digits, starting with 6, 7, 8, or 9"
+                    aria-invalid={Boolean(formErrors.phone)}
+                    aria-describedby={
+                      formErrors.phone ? "customer-phone-error" : undefined
+                    }
                     className={`w-full border rounded-xl p-3 outline-none focus:ring-2 ${
-                      phoneError
+                      formErrors.phone
                         ? "border-red-500 focus:ring-red-500"
                         : "border-slate-200 focus:ring-blue-500"
                     }`}
                     value={formData.phone}
-                    onChange={(e) => {
-                      setPhoneError("");
-                      setFormData({
-                        ...formData,
-                        phone: e.target.value.replace(/\D/g, "").slice(0, 10),
-                      });
-                    }}
+                    onChange={(event) =>
+                      updateFormField(
+                        "phone",
+                        event.target.value.replace(/\D/g, "").slice(0, 10),
+                      )
+                    }
                   />
-                  {phoneError && (
-                    <p className="mt-1 text-sm text-red-500">{phoneError}</p>
+                  {formErrors.phone && (
+                    <p
+                      id="customer-phone-error"
+                      role="alert"
+                      className="mt-1 text-sm text-red-500"
+                    >
+                      {formErrors.phone}
+                    </p>
                   )}
                 </div>
 
                 {/* Monthly Income */}
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Monthly Income
+                  <label
+                    htmlFor="customer-monthly-income"
+                    className="block text-sm font-medium text-slate-700 mb-2"
+                  >
+                    Monthly Income <span className="text-red-500">*</span>
                   </label>
 
                   <input
+                    id="customer-monthly-income"
                     type="number"
                     placeholder="Monthly Income"
                     min="0"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.monthly_income)}
+                    aria-describedby={
+                      formErrors.monthly_income
+                        ? "customer-monthly-income-error"
+                        : undefined
+                    }
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 ${
+                      formErrors.monthly_income
+                        ? "border-red-500 focus:ring-red-500"
+                        : "border-slate-200 focus:ring-blue-500"
+                    }`}
                     value={formData.monthly_income}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        monthly_income: e.target.value,
-                      })
+                    onChange={(event) =>
+                      updateFormField("monthly_income", event.target.value)
                     }
                   />
+                  {formErrors.monthly_income && (
+                    <p
+                      id="customer-monthly-income-error"
+                      role="alert"
+                      className="mt-1 text-sm text-red-500"
+                    >
+                      {formErrors.monthly_income}
+                    </p>
+                  )}
                 </div>
 
                 {/* Address */}
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Address
+                  <label
+                    htmlFor="customer-address"
+                    className="block text-sm font-medium text-slate-700 mb-2"
+                  >
+                    Address <span className="text-red-500">*</span>
                   </label>
 
                   <input
+                    id="customer-address"
                     type="text"
                     placeholder="Customer Address"
                     required
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-invalid={Boolean(formErrors.address)}
+                    aria-describedby={
+                      formErrors.address ? "customer-address-error" : undefined
+                    }
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 ${
+                      formErrors.address
+                        ? "border-red-500 focus:ring-red-500"
+                        : "border-slate-200 focus:ring-blue-500"
+                    }`}
                     value={formData.address}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: e.target.value,
-                      })
+                    onChange={(event) =>
+                      updateFormField("address", event.target.value)
                     }
                   />
+                  {formErrors.address && (
+                    <p
+                      id="customer-address-error"
+                      role="alert"
+                      className="mt-1 text-sm text-red-500"
+                    >
+                      {formErrors.address}
+                    </p>
+                  )}
                 </div>
 
                 {/* Employment Type */}
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Employment Type
+                  <label
+                    htmlFor="customer-employment-type"
+                    className="block text-sm font-medium text-slate-700 mb-2"
+                  >
+                    Employment Type <span className="text-red-500">*</span>
                   </label>
 
                   <select
-                    className="w-full border border-slate-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                    id="customer-employment-type"
+                    required
+                    aria-invalid={Boolean(formErrors.employment_type)}
+                    aria-describedby={
+                      formErrors.employment_type
+                        ? "customer-employment-type-error"
+                        : undefined
+                    }
+                    className={`w-full border rounded-xl p-3 outline-none focus:ring-2 bg-white ${
+                      formErrors.employment_type
+                        ? "border-red-500 focus:ring-red-500"
+                        : "border-slate-200 focus:ring-blue-500"
+                    }`}
                     value={formData.employment_type}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        employment_type: e.target.value,
-                      })
+                    onChange={(event) =>
+                      updateFormField("employment_type", event.target.value)
                     }
                   >
                     <option value="Salaried">Salaried</option>
@@ -306,6 +493,15 @@ const Customers: React.FC = () => {
                     <option value="Business">Business</option>
                     <option value="Unemployed">Unemployed</option>
                   </select>
+                  {formErrors.employment_type && (
+                    <p
+                      id="customer-employment-type-error"
+                      role="alert"
+                      className="mt-1 text-sm text-red-500"
+                    >
+                      {formErrors.employment_type}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -314,7 +510,7 @@ const Customers: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setPhoneError("");
+                    setFormErrors({});
                     setShowForm(false);
                   }}
                   disabled={adding}
@@ -339,23 +535,50 @@ const Customers: React.FC = () => {
       {/* Customer Table */}
       <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
         {/* Search */}
-        <div className="relative max-w-sm mb-6">
-          <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            size={18}
-          />
-
-          <input
-            placeholder="Search customers..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full border rounded-xl pl-10 pr-4 py-3 outline-none focus:ring-2 focus:ring-blue-500"
-          />
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full max-w-sm">
+            <Search
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              size={18}
+            />
+            <input
+              placeholder="Search customers..."
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
+              aria-label="Search customers"
+              className="w-full border rounded-xl pl-10 pr-10 py-3 outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {search.trim() !== debouncedSearch && (
+              <Loader2
+                className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-blue-600"
+                size={17}
+                aria-label="Searching customers"
+              />
+            )}
+          </div>
+          <label className="flex items-center gap-2 text-sm text-slate-500">
+            Rows per page
+            <select
+              value={limit}
+              onChange={(event) => {
+                setLimit(Number(event.target.value));
+                setPage(1);
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-slate-700 outline-none focus:ring-2 focus:ring-blue-100"
+            >
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+            </select>
+          </label>
         </div>
 
         {/* Total Customers */}
         <p className="text-sm text-slate-500 mb-4">
-          Total Customers: {customers.length}
+          Total Customers: {pagination.totalRecords}
         </p>
 
         {/* Loading / Error / Table */}
@@ -368,7 +591,11 @@ const Customers: React.FC = () => {
             {error}
 
             <button
-              onClick={() => dispatch(fetchCustomers())}
+              onClick={() =>
+                dispatch(
+                  fetchCustomers({ page, limit, search: debouncedSearch }),
+                )
+              }
               className="block mx-auto mt-3 text-blue-600 hover:underline"
             >
               Retry
@@ -389,7 +616,7 @@ const Customers: React.FC = () => {
               </thead>
 
               <tbody>
-                {filteredCustomers.map((customer) => (
+                {customers.map((customer) => (
                   <tr
                     key={customer.id}
                     onClick={() => navigate(`/customers/${customer.id}`)}
@@ -421,7 +648,7 @@ const Customers: React.FC = () => {
                   </tr>
                 ))}
 
-                {filteredCustomers.length === 0 && (
+                {customers.length === 0 && (
                   <tr>
                     <td colSpan={6} className="text-center py-8 text-slate-500">
                       No customers found.
@@ -430,6 +657,49 @@ const Customers: React.FC = () => {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!loading && !error && (
+          <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-500">
+              {pagination.totalRecords === 0
+                ? "No customers to show"
+                : `Showing ${(page - 1) * limit + 1}–${Math.min(
+                    (page - 1) * limit + customers.length,
+                    pagination.totalRecords,
+                  )} of ${pagination.totalRecords} customers`}
+            </p>
+            <nav
+              aria-label="Customer pages"
+              className="flex items-center gap-1"
+            >
+              <button
+                type="button"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={page <= 1 || loading}
+                aria-label="Previous page"
+                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <span className="px-3 text-sm text-slate-600">
+                Page {page} of {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPage((current) =>
+                    Math.min(pagination.totalPages, current + 1),
+                  )
+                }
+                disabled={page >= pagination.totalPages || loading}
+                aria-label="Next page"
+                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </nav>
           </div>
         )}
       </div>
