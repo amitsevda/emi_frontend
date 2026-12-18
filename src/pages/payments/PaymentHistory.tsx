@@ -109,7 +109,7 @@ const PaymentHistory: FC<PaymentHistoryProps> = ({
           <thead>
             <tr className="border-b text-sm text-slate-500">
               <th className="pb-4">Payment ID</th>
-              <th className="pb-4">Customer</th>
+              <th className="pb-4">Customer Name</th>
               <th className="pb-4">Loan ID</th>
               <th className="pb-4">Installment</th>
               <th className="pb-4">Amount</th>

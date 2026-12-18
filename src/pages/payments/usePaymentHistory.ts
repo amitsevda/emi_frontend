@@ -59,7 +59,7 @@ export const usePaymentHistory = ({
           return {
             id: transaction?.id ?? record.installment_id,
             loan_id: record.loan_id,
-            customer_name: "",
+            customer_name: record.customer_name ?? "",
             installment_number: record.installment_number,
             amount: String(record.paid_amount ?? record.installment_amount),
             status: installmentStatus,
