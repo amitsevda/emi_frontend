@@ -56,6 +56,7 @@ export interface PaymentHistoryEntry {
   installment_number: number;
   installment_amount: string;
   due_date: string;
+  customer_name?: string;
   paid_amount: string;
   payment_status: string;
   payments: {
